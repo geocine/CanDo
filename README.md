@@ -19,7 +19,7 @@ It never taps or types in other apps.
 
 ## Install
 
-Build the app (see [Commands](#commands)), install it on the phone, open it and work down the page. Download the offline translation **before you fly**. A DeepSeek key is enough for AI answers.
+On an Android 11 or newer phone (64-bit ARM): install [`CanDo.apk`](https://github.com/geocine/CanDo/releases/latest/download/CanDo.apk), open it and work down the page. Download the offline translation **before you fly**. A DeepSeek key is enough for AI answers.
 
 To also use your home PC, on Windows with [Bun](https://bun.sh) and Tailscale, put your keys in `relay/.env`:
 
