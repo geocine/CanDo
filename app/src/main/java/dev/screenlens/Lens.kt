@@ -94,10 +94,14 @@ object Lens {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>) = size > 2000
     }
 
+    /** One word alone is ambiguous: the offline translator reads "pharmacy" as the science. */
+    private lateinit var things: Map<String, String>
+
     fun init(ctx: Context) {
         store = Store(ctx); llm = Llm(store)
         glossary = ctx.assets.open("glossary.tsv").bufferedReader().readLines()
             .mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        things = ctx.assets.open("things.tsv").bufferedReader().readLines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
         phrases = ctx.assets.open("phrases.tsv").bufferedReader().readLines()
             .mapNotNull { l -> l.split('\t').takeIf { it.size == 3 }?.let { Phrase(it[0], it[1], it[2]) } }
     }
@@ -268,7 +272,7 @@ object Lens {
     private fun framed(s: String): String? {
         val (zh, thing) = TextLogic.frame(s) ?: return null
         TextLogic.phrase(s.replace(Regex("(?i)\\b(?:the )?(?:bathroom|restroom|comfort room|washroom|cr)\\b"), "the toilet"), phrases)?.let { return it.zh }
-        val x = run(toChinese, thing.replace(Regex("(?i)(?<!mobile )\\bphone\\b"), "mobile phone")).trim('。', '.', '？', '！', ' ')
+        val x = things[thing.lowercase()] ?: run(toChinese, thing.replace(Regex("(?i)(?<!mobile )\\bphone\\b"), "mobile phone")).trim('。', '.', '？', '！', ' ')
         return if (x.isEmpty() || !TextLogic.hasHan(x) || !TextLogic.sameFigures(thing, x)) null else zh.replace("{}", x)
     }
 

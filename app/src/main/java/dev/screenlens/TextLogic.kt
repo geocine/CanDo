@@ -418,7 +418,7 @@ object TextLogic {
     fun phrase(said: String, all: List<Phrase>): Phrase? = bare(said).takeIf { it.length > 3 || hasHan(it) && it.length > 2 }?.let { s -> all.firstOrNull { bare(it.english) == s || bare(it.zh) == s } }
 
     private class Frame(ask: String, val zh: String) { val r = Regex("^(?:$ask)$", RegexOption.IGNORE_CASE) }
-    private const val THING = "(?:(?:the|a|an|some|any|my) )?(?:nearest |closest )?((?!it\\b|this\\b|that\\b|these\\b|those\\b|you\\b|me\\b|there\\b)[\\w'’ -]+?)"
+    private const val THING = "(?:(?:the|a|an|some|any|my) )?((?!it\\b|this\\b|that\\b|these\\b|those\\b|you\\b|me\\b|there\\b)[\\w'’ -]+?)"
     private const val PLEASE = "(?: please)?"
     // The way a local would put it, with a gap for the thing. The offline translator alone copies English word order.
     private val frames = listOf(
@@ -434,12 +434,14 @@ object TextLogic {
         Frame("(?:i do not|i don't|i can't|i cannot) eat $THING", "我不能吃{}。"),
     )
     private val clause = Regex("\\b(?:and|or|but|because|that|which|who|if|when|then|so|not|is|are|will|can|before|after|for|with|without|from)\\b", RegexOption.IGNORE_CASE)
+    private val nearest = Regex("\\b(?:nearest|closest) ", RegexOption.IGNORE_CASE)
     private val sameThing = Regex("\\b(?:bathroom|restroom|rest room|washroom|comfort room|wash room|cr|loo)\\b", RegexOption.IGNORE_CASE)
 
     /** A Chinese sentence with a {} and the English thing that goes in it. Null when the sentence is not that simple. */
     fun frame(s: String): Pair<String, String>? {
         val t = s.trim().trimEnd('?', '.', '!').replace('’', '\'').replace(",", "").replace(sameThing, "toilet")
-        return frames.firstNotNullOfOrNull { f -> f.r.find(t)?.let { m -> f.zh to m.groupValues.drop(1).first { it.isNotEmpty() }.trim() } }
+        val near = nearest.containsMatchIn(t); val plain = t.replace(nearest, "")
+        return frames.firstNotNullOfOrNull { f -> f.r.find(plain)?.let { m -> (if (near) f.zh.replace("{}", "最近的{}") else f.zh) to m.groupValues.drop(1).first { it.isNotEmpty() }.trim() } }
             ?.takeIf { (_, x) -> x.count { it == ' ' } < 5 && !clause.containsMatchIn(x) }
     }
 

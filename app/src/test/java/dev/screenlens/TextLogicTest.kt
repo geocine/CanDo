@@ -237,7 +237,7 @@ class TextLogicTest {
 
     @Test fun simpleRequestsUseChineseWordOrder() {
         fun f(s: String) = TextLogic.frame(s)?.let { it.first.replace("{}", "<${it.second}>") }
-        assertEquals("请问<train station>在哪里？", f("Where is the nearest train station?")); assertEquals("请问<toilet>在哪里？", f("where's the comfort room"))
+        assertEquals("请问最近的<train station>在哪里？", f("Where is the nearest train station?")); assertEquals("请问<toilet>在哪里？", f("where's the comfort room"))
         assertEquals("请不要放<peanuts>。", f("No peanuts please.")); assertEquals("可以给我<bottle of water>吗？", f("Can I have a bottle of water, please?"))
         assertEquals("请带我去<airport>。", f("please take me to the airport")); assertEquals("我对<shrimp>过敏。", f("I'm allergic to shrimp."))
         for (s in listOf("Where is it?", "I want to go home", "Can I have the bill and pay by card?", "I want this", "Where is the bus that goes to the zoo?", "I can't eat before the test")) assertNull(s, f(s))
@@ -246,6 +246,12 @@ class TextLogicTest {
     @Test fun numbersWrittenAsCharactersBecomeFigures() {
         assertEquals("酒店早餐时间7:00到10:00", TextLogic.countable("酒店早餐时间七点到十点")); assertEquals("8:30关门", TextLogic.countable("八点半关门")); assertEquals("一共128元", TextLogic.countable("一共一百二十八块"))
         for (t in listOf("一点也不辣", "十分好吃", "一起去", "一天", "10点击", "3块蛋糕")) assertEquals(t, TextLogic.countable(t))
+    }
+
+    @Test fun thingsAreWellFormed() {
+        val t = java.io.File("src/main/assets/things.tsv").readLines().map { it.split('\t') }
+        assertTrue(t.all { it.size == 2 && it[0] == it[0].lowercase() && it[1].isNotBlank() }); assertEquals(t.size, t.map { it[0] }.toSet().size)
+        for (x in listOf("pharmacy", "toilet", "train station", "peanuts", "phone charger")) assertTrue(x, t.any { it[0] == x })
     }
 
     @Test fun mixedTextHasTheRightLanguage() {
