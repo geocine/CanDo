@@ -4,7 +4,7 @@
 <h1 align="center">CanDo 看懂</h1>
 <p align="center"><b>Use Chinese apps and menus on your Android phone, in English.</b><br />看懂 (kàn dǒng) means to look and understand.</p>
 <p align="center">
-  <img src="docs/demo.png" width="640" alt="A food delivery screen in Chinese and, next to it, the same screen in English" />
+  <img src="docs/demo.gif" width="320" alt="Tapping the panda bubble turns a Chinese food delivery screen into English, then CanDo's Talk page turns an English question into Chinese and the answer back into English" />
 </p>
 
 - **Tap the bubble:** English over the Chinese in any app, on the phone, free
