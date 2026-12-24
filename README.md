@@ -71,3 +71,5 @@ For the home PC, in `relay/.env` or as environment variables. Restart it after a
 DeepSeek goes first because it used about 8% fewer tokens in our tests, with the same 12 of 12 correct answers. Gemini is the backup. You can swap them in the app.
 
 </details>
+
+[MIT](LICENSE)
