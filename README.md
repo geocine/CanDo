@@ -9,7 +9,7 @@
 
 - **Tap the bubble:** English over the Chinese in any app, on the phone, free
 - **Hold the bubble:** live labels while you scroll, also on the phone
-- **Circle and ask:** what something is, or what to tap next, with a red ring on the real app
+- **Circle and ask:** say or type a question, find out what something is, or what to tap next, with a red ring on the real app
 - **Menus and signs:** photograph a menu for dishes, prices and what the restaurant marks as popular, then show the waiter an order card in Chinese
 - **Chat replies:** in WhatsApp, WeChat and others, say or type what you want in English, or ask for suggestions, then copy the Chinese and paste it
 - **Talk:** speak English, they hear Chinese, and back again. Online, AI words it the way a local would. Without internet, the phone does it
@@ -62,6 +62,7 @@ If an app won't open while the bubble is on, turn it off, take a screenshot and 
 | --- | --- |
 | `gradlew :app:assembleRelease -Pphone` | Build the signed app |
 | `gradlew :app:testDebugUnitTest` | Test the app |
+| `cd verify`, then `lean Bands.lean` and `lean --run Numbers.lean ../app/build/verify/spelled.tsv` | Prove the number and screenshot logic in [Lean](https://lean-lang.org), and compare it with the app. Run the app tests first |
 | `bun test relay` | Test the home PC part |
 | `relay\start.cmd` | Run the home PC part by hand |
 
