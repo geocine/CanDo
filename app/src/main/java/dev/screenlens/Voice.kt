@@ -2,6 +2,7 @@ package dev.screenlens
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,6 +13,9 @@ import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.widget.ScrollView
 
 /** Speech to text on the phone. It only ever uses Android's on-device recogniser, so no sound leaves the phone. Main thread only. */
 class Ears(private val on: Activity) {
@@ -62,7 +66,7 @@ class Ears(private val on: Activity) {
     }
 
     /** [done] gets the text, or nothing and why not. Two texts mean it is unsure about a "not" or a number: ask which. */
-    fun listen(lang: String, partial: (String) -> Unit, done: (List<String>, String) -> Unit) {
+    fun listen(lang: String, partial: (String) -> Unit, ready: () -> Unit = {}, done: (List<String>, String) -> Unit) {
         if (on.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             on.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
             done(emptyList(), "Allow the microphone, then press again."); return
@@ -88,7 +92,7 @@ class Ears(private val on: Activity) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> end("Allow the microphone in Android settings.")
                 else -> { ear?.destroy(); ear = null; end("Listening stopped (error $error). Press again.") }
             } }
-            override fun onReadyForSpeech(p: Bundle?) = Unit
+            override fun onReadyForSpeech(p: Bundle?) { if (id == turn && listening) ready() }
             override fun onBeginningOfSpeech() = Unit
             override fun onRmsChanged(v: Float) = Unit
             override fun onBufferReceived(b: ByteArray?) = Unit
@@ -114,4 +118,47 @@ class Ears(private val on: Activity) {
         const val CUT = "Cut off early. Is this right?"
         var english = "en-US"
     }
+}
+
+/** One large button that turns speech into text and uses it at once, for cold or gloved hands. */
+class Dictation(private val on: Activity, private val ui: Ui, private val label: String, private val start: () -> Unit, private val partial: (String) -> Unit, private val trouble: (String) -> Unit, private val got: (String) -> Unit) {
+    private val ears = Ears(on)
+    private var asking: Dialog? = null
+    val button = ui.button(label, Ui.ACCENT) { press() }.apply { minHeight = ui.dp(64); minimumHeight = ui.dp(64); visibility = if (ears.possible) View.VISIBLE else View.GONE }
+    val possible get() = ears.possible
+    val listening get() = ears.listening
+
+    fun press() {
+        if (ears.listening) { ears.stop(); return }
+        start()
+        button.text = "Getting ready…"
+        fun hearing() { button.text = "Listening…\nTap to finish" }
+        ears.listen(Ears.english, { hearing(); partial(it) }, { hearing(); button.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }) { t, why ->
+            button.text = label
+            if (t.isEmpty()) trouble(why) else if (t.size == 1 && why.isEmpty()) got(t[0]) else which(t)
+        }
+    }
+
+    /** The microphone was just allowed. */
+    fun allowed(r: IntArray) { if (r.firstOrNull() == PackageManager.PERMISSION_GRANTED && !ears.listening) press() }
+
+    /** Unsure about a "not" or a number, or cut off: a person decides before it is used. */
+    private fun which(guesses: List<String>) = with(ui) {
+        val d = Dialog(on)
+        fun large(s: String, f: () -> Unit) = button(s) { d.dismiss(); f() }.apply { minHeight = dp(64); minimumHeight = dp(64) }
+        val box = card().apply {
+            put(text(if (guesses.size == 1) "Is this right?" else "Which did you say?", 18f, Ui.WARN, true))
+            guesses.forEach { g -> put(large(g) { got(g) }, 12) }
+            put(large("No, say it again") { press() }, 12)
+        }
+        d.setOnCancelListener { trouble("Nothing was used. Press ${label.lowercase()} to try again.") }
+        d.setContentView(ScrollView(on).apply { addView(box) })
+        d.window?.setBackgroundDrawable(null)
+        d.window?.setLayout(on.resources.displayMetrics.widthPixels - dp(32), -2)
+        asking = d
+        d.show()
+    }
+
+    fun stop() { ears.cancel(); asking?.dismiss(); asking = null; button.text = label }
+    fun close() { stop(); ears.close() }
 }

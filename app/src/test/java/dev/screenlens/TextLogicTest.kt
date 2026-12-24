@@ -254,6 +254,75 @@ class TextLogicTest {
         for (x in listOf("pharmacy", "toilet", "train station", "peanuts", "phone charger")) assertTrue(x, t.any { it[0] == x })
     }
 
+    /** Every string up to 5 long, for verify/Numbers.lean to compare with its proven model. */
+    @Test fun numbersForLean() {
+        val all = generateSequence(listOf("")) { l -> l.flatMap { s -> "零一二五十百千万".map { s + it } } }.drop(1).take(5).flatten()
+        val words = "one two twelve fifty hundred thousand and".split(' ')
+        val en = generateSequence(listOf(listOf<String>())) { l -> l.flatMap { s -> words.map { s + it } } }.drop(1).take(4).flatten().map { it.joinToString(" ") }
+        java.io.File("build/verify").apply { mkdirs() }.resolve("spelled.tsv").writeText((all + en).joinToString("\n") { "$it\t${TextLogic.spelled(it)}" })
+    }
+
+    @Test fun numbersAsPeopleSayThem() {
+        for ((a, b) in listOf("一百二" to "120", "三百五" to "350", "一千二" to "1200", "三万五" to "35000", "一百零二" to "102", "一万零五十" to "10050", "五十五" to "55", "一百一十" to "110", "两百" to "200",
+            "a hundred and fifty" to "150", "a hundred" to "100", "a thousand two hundred" to "1200", "a bus" to "a bus")) assertEquals(a, b, TextLogic.spelled(a))
+        assertEquals("一共120元", TextLogic.countable("一共一百二十块")); assertEquals(2, TextLogic.choices(listOf("a hundred and fifty", "fifty")).size)
+        assertTrue(TextLogic.decodeBatch("99999999999|x\n1|ok", 1) == mapOf(0 to "ok")); assertFalse(TextLogic.whole("[#99999999999]", 1)); assertEquals("{99999999999}", TextLogic.fill("{99999999999}", listOf("1")))
+    }
+
+    @Test fun faultsFoundByTheReview() {
+        assertEquals("¥1,280 / 500 g", TextLogic.priceIn("¥1,280/斤")); assertEquals("¥1,280", TextLogic.priceIn("1,280元")); assertEquals("¥68 / g", TextLogic.priceIn("¥68/克")); assertEquals("¥68 / 100 g", TextLogic.priceIn("¥68/100克"))
+        assertEquals("Call [#1]." to listOf("91234567"), TextLogic.hide("Call 91234567.")); assertFalse(TextLogic.isSensitive("91234567元")); assertFalse(TextLogic.isSensitive("91234567.50"))
+        assertEquals(2, TextLogic.choices(listOf("No peanuts, add shrimp", "Add peanuts, no shrimp")).size); assertEquals(1, TextLogic.choices(listOf("I don't want the spicy one", "I dont want a spicy one")).size)
+        assertFalse(TextLogic.sameFigures("15.05元", "15.5 yuan")); assertTrue(TextLogic.sameFigures("15.50元", "15.5 yuan")); assertTrue(TextLogic.sameFigures("1.2万", "12,000")); assertTrue(TextLogic.sameFigures("三点五公里", "3.5 km"))
+        assertFalse(TextLogic.numbersKept("1万人", "10 people")); assertTrue(TextLogic.numbersKept("1万人", "10k people")); assertTrue(TextLogic.numbersKept("300万", "3 million")); assertFalse(TextLogic.numbersKept("3元 1万人", "3 yuan 10000k"))
+        for ((a, b) in listOf("七点十五分" to "7:15", "七点十五" to "7:15", "八点零五" to "8:05", "八点五分" to "8:05", "三点五公里" to "3.5公里", "三点一四" to "3.14", "六点一刻" to "6:15", "十二点二十" to "12:20", "七点到十点" to "7:00到10:00", "一点半" to "1:30",
+            "一百二" to "120", "三万五吧" to "35000吧", "便宜点，两百五。" to "便宜点，250。", "万一" to "万一", "千万不要" to "千万不要", "第一百" to "第一百", "一百零二" to "102")) assertEquals(a, b, TextLogic.countable(a))
+        assertFalse(TextLogic.whole("[#01]", 1)); assertTrue(TextLogic.whole((1..12).joinToString { "[#$it]" }, 12))
+        val m = TextLogic.merge(listOf(line(1, "没付款", 0, 0, 200, 40)), listOf(NodeBox(0, 0, 200, 40, false, "付款", "")), 1080, 2340); assertEquals("没付款", m[0].text)
+        Task.clear(); Task.remember("x".repeat(74) + " 13812345678", "OK"); assertFalse("138" in Task.history[0]); Task.clear()
+    }
+
+    @Test fun secondReviewersFaults() {
+        assertFalse(TextLogic.numbersKept("8点开门", "Opens at 9:00"))
+        assertTrue(TextLogic.numbersKept("15点开门", "Opens at 3 pm"))
+        assertTrue(TextLogic.numbersKept("3点半", "3:30"))
+        assertTrue(TextLogic.numbersKept("7:00到10:00", "from 7 to 10"))
+        assertFalse(TextLogic.numbersKept("10折", "90% off"))
+        assertFalse(TextLogic.sameFigures("10:10", "10:00"))
+        assertFalse(TextLogic.sameFigures("fifteen cups", "五十杯"))
+        assertTrue(TextLogic.sameFigures("fifteen cups", "十五杯"))
+        assertTrue(TextLogic.sameFigures("very good", "十分好"))
+        assertEquals("55000元", TextLogic.countable("五万五千元"))
+        assertEquals("My passport number is [#1]", TextLogic.hide("My passport number is E12345678").first)
+        assertTrue(TextLogic.sentences(" ").isEmpty())
+        assertNull(TextLogic.frame("I want no peanuts"))
+        assertFalse(Llm.allowedRelay("http://100.64.999.1/chat"))
+        assertTrue(Llm.allowedRelay("http://100.64.9.1:8787/chat"))
+    }
+
+    private fun han(n: Int): String { val d = "零一二三四五六七八九"; return if (n < 10) "${d[n]}" else (if (n < 20) "" else "${d[n / 10]}") + "十" + (if (n % 10 == 0) "" else "${d[n % 10]}") }
+
+    @Test fun questionsAndGoals() {
+        for (s in listOf("Is this spicy", "what's the total", "How do I pay?", "Do I need a passport", "this one?", "Tell me about this")) assertTrue(s, TextLogic.isQuestion(s))
+        for (s in listOf("order lunch", "Do the check in", "Have it delivered", "island ferry ticket", "buy a train ticket to Shanghai")) assertFalse(s, TextLogic.isQuestion(s))
+    }
+
+    @Test fun everyClockTime() {
+        for (h in 0..23) for (m in 0..59) {
+            val want = "$h:${"$m".padStart(2, '0')}"; val hour = if (h == 2) "两" else han(h)
+            val said = if (m == 0) listOf("${hour}点") else if (m < 10) listOf("${hour}点零${han(m)}分", "${hour}点零${han(m)}", "${hour}点${han(m)}分") else listOf("${hour}点${han(m)}", "${hour}点${han(m)}分")
+            for (s in said) { assertEquals(s, if (h == 1 && m == 0) "一点" else want, TextLogic.countable(s)); if (m > 0) { assertTrue(s, TextLogic.sameFigures(s, want)); assertFalse(s, TextLogic.sameFigures(s, "$h:${"${(m + 7) % 60}".padStart(2, '0')}")) } }
+        }
+    }
+
+    @Test fun everyPrice() {
+        for (y in 1..12000 step 7) for (c in listOf(0, 5, 50, 99)) {
+            val plain = if (c == 0) "$y" else "$y.${"$c".padStart(2, '0')}"; val comma = plain.replace(Regex("^(\\d+)(\\d{3})(?!\\d)"), "$1,$2")
+            for (p in setOf(plain, comma)) { assertEquals("¥$p", TextLogic.priceIn("¥$p")); assertEquals("¥$p / 500 g", TextLogic.priceIn("$p 元/斤")); assertTrue(TextLogic.sameFigures("$p 元", "$plain yuan")) }
+            assertFalse(TextLogic.sameFigures("$plain 元", "${y + 1} yuan"))
+        }
+    }
+
     @Test fun mixedTextHasTheRightLanguage() {
         for (s in listOf("SIM卡", "WiFi密码", "请打开WeChat Pay")) assertTrue(s, TextLogic.isChinese(s))
         for (s in listOf("Go to 人民广场", "OK", "8:30", "Where is 南京东路?")) assertFalse(s, TextLogic.isChinese(s))

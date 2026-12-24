@@ -61,9 +61,9 @@ object TextLogic {
         Regex("""(?<!\d)(?:\d[ -]?){13,19}(?!\d)"""),       // bank card
         Regex("""(?<!\d)(?:\+?86[ -]?)?1\d{2}[ -]?\d{4}[ -]?\d{4}(?!\d)"""), // mobile
         Regex("""\+\d{1,3}[ -]?(?:\d[ -]?){6,12}\d(?!\d)"""), // any country
-        Regex("""(?<![\d¥￥$.,])[3689]\d{3}[ -]?\d{4}(?![\d.,元块])"""), // Singapore and Hong Kong
+        Regex("""(?<![\d¥￥$.,])[3689]\d{3}[ -]?\d{4}(?!\d|[.,]\d|\s?[元块])"""), // Singapore and Hong Kong
         Regex("""(?i)\b(?:code|otp|pin|password)\b\D{0,12}\d{4,8}"""),
-        Regex("""(?i)(?:护照|证件|passport)\D{0,8}[A-Z]{0,2}\d{6,9}"""),
+        Regex("""(?i)(?:护照|证件|passport)\D{0,20}?[A-Z]{0,2}\d{6,9}"""),
         Regex("""(?:验证码|校验码|动态码|密码)\D{0,6}\d{4,8}"""),  // one-time codes
     )
 
@@ -83,7 +83,7 @@ object TextLogic {
     }
 
     fun fill(template: String, numbers: List<String>) =
-        Regex("""\{(\d+)\}""").replace(template) { numbers.getOrNull(it.groupValues[1].toInt()) ?: it.value }
+        Regex("""\{(\d+)\}""").replace(template) { it.groupValues[1].toIntOrNull()?.let(numbers::getOrNull) ?: it.value }
 
     /**
      * Turns a translation into a reusable template, or null when that would be unsafe: a number was
@@ -102,16 +102,21 @@ object TextLogic {
 
     /** False when a translation lost or changed a number, such as a price. 8折 must come back as 20, 1.2万 as 12k or 12,000. */
     fun numbersKept(source: String, english: String): Boolean {
-        val have = number.findAll(english).map { it.value.replace(",", "") }.toSet()
+        val plain = english.replace(Regex("(?<=\\d),(?=\\d{3})"), "")
+        val have = number.findAll(plain).map { it.value.replace(",", "") }.toSet()
+        // 12k and 1.2 million state 12000 and 1200000; a bare 12 does not.
+        fun scaled(n: String, unit: String) = Regex("(?<![\\d.])" + Regex.escape(n) + "\\s*(?:$unit)\\b", RegexOption.IGNORE_CASE).containsMatchIn(plain)
         return number.findAll(source).all { m ->
             val n = m.value.replace(",", "")
             val v = n.toDoubleOrNull()
             when (source.drop(m.range.last + 1).trimStart().firstOrNull()) {
-                '折' -> v != null && (fullPrice(v) || trim(100 - paid(v)) in have)
+                '折' -> v != null && (if (fullPrice(v)) !plain.contains("% off") else trim(100 - paid(v)) in have)
                 '万', '亿' -> v != null && (v * if (source[source.indexOfAny(charArrayOf('万', '亿'), m.range.last)] == '万') 1e4 else 1e8)
-                    .let { x -> listOf(1.0, 1e3, 1e6, 1e9).any { java.math.BigDecimal(x / it).setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() in have } }
-                '点', '成' -> true // 3点半 is 3:30
-                else -> n in have
+                    .let { x -> listOf(1.0 to "", 1e3 to "k|thousand", 1e6 to "m|million", 1e9 to "b|billion").any { (by, unit) ->
+                        java.math.BigDecimal(x / by).setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().let { if (unit.isEmpty()) it in have && !scaled(it, "k|m|b|thousand|million|billion") else scaled(it, unit) } } }
+                '点' -> have.any { it == n || it.startsWith("$n:") || (v ?: 0.0) > 12 && (it == trim(v!! - 12) || it.startsWith(trim(v - 12) + ":")) } // 3点半 is 3:30, 15点 is 3 pm
+                '成' -> true
+                else -> n in have || n.endsWith(":00") && n.dropLast(3) in have
             }
         }
     }
@@ -232,10 +237,10 @@ object TextLogic {
         return kept + new.filter { n -> kept.none { it.left < n.right && n.left < it.right && it.top < n.bottom && n.top < it.bottom } }
     }
 
-    private val price = Regex("""(?:[¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*元)(?:\s*[/／每]\s*[份斤例位只个串碗杯两克g盘瓶条打盅笼]+)?|时价""")
+    private val price = Regex("""(?:[¥￥]\s*\d+(?:,\d{3})*(?:\.\d+)?|\d+(?:,\d{3})*(?:\.\d+)?\s*元)(?:\s*[/／每]\s*\d*\s*[份斤例位只个串碗杯两克g盘瓶条打盅笼]+)?|时价""")
     private val bare = Regex("""^\d{1,4}(?:\.\d{1,2})?(?:\s*[/／]\s*[份斤例位只个串碗杯两盘瓶条打盅笼])?$""")
     private val units = mapOf('份' to "portion", '斤' to "500 g", '例' to "serving", '位' to "person", '只' to "whole", '个' to "piece", '串' to "skewer",
-        '碗' to "bowl", '杯' to "cup", '两' to "50 g", '盘' to "plate", '瓶' to "bottle", '条' to "piece", '打' to "dozen", '盅' to "pot", '笼' to "basket")
+        '碗' to "bowl", '杯' to "cup", '两' to "50 g", '克' to "g", 'g' to "g", '盘' to "plate", '瓶' to "bottle", '条' to "piece", '打' to "dozen", '盅' to "pot", '笼' to "basket")
     private val marks = listOf("店长推荐" to "Manager's pick", "招牌" to "Signature dish", "必点" to "Must-order", "必吃" to "Must-eat", "热销" to "Advertised as a bestseller",
         "热卖" to "Advertised as a bestseller", "爆款" to "Advertised as a hit", "人气" to "Advertised as popular", "推荐" to "Recommended", "特色" to "House special")
 
@@ -247,7 +252,8 @@ object TextLogic {
         return found.joinToString("  ") { p ->
             if (p == "时价") return@joinToString "Market price, ask"
             val n = number.find(p)!!.value
-            "¥$n" + (p.lastOrNull { it in units }?.let { " / ${units[it]}" } ?: "")
+            val per = Regex("[/／每]\\s*(\\d+)").find(p)?.groupValues?.get(1)?.let { "$it " }.orEmpty() // ¥68/100克
+            "¥$n" + (p.lastOrNull { it in units }?.let { " / $per${units[it]}" } ?: "")
         }
     }
 
@@ -338,13 +344,16 @@ object TextLogic {
         return best[s.length]?.joinToString(", ")
     }
 
+    /** Characters that turn a label into its opposite. */
+    private const val turns = "未已不无無免非没沒别別勿禁否停莫"
+
     /** Nearly the same length and mostly the same characters: a misread, so trust the app's own text. */
     private fun sameText(a: String, b: String): Boolean {
         val x = a.filterNot { it.isWhitespace() }; val y = b.filterNot { it.isWhitespace() } // OCR drops spaces: ¥22 8折 -> ¥228折
         val off = kotlin.math.abs(x.length - y.length)
         if (x.isEmpty() || off > maxOf(1, maxOf(x.length, y.length) / 5)) return false
         // 未支付 and 已支付, or two different prices, are never the same text.
-        if (x.filter { it.isDigit() } != y.filter { it.isDigit() } || x.filter { it in "未已不无免非" } != y.filter { it in "未已不无免非" }) return false
+        if (x.filter { it.isDigit() } != y.filter { it.isDigit() } || x.filter { it in turns } != y.filter { it in turns }) return false
         val left = y.toMutableList()
         return x.count { left.remove(it) } * 100 >= maxOf(x.length, y.length) * if (off > 1) 70 else 50
     }
@@ -418,7 +427,7 @@ object TextLogic {
     fun phrase(said: String, all: List<Phrase>): Phrase? = bare(said).takeIf { it.length > 3 || hasHan(it) && it.length > 2 }?.let { s -> all.firstOrNull { bare(it.english) == s || bare(it.zh) == s } }
 
     private class Frame(ask: String, val zh: String) { val r = Regex("^(?:$ask)$", RegexOption.IGNORE_CASE) }
-    private const val THING = "(?:(?:the|a|an|some|any|my) )?((?!it\\b|this\\b|that\\b|these\\b|those\\b|you\\b|me\\b|there\\b)[\\w'’ -]+?)"
+    private const val THING = "(?:(?:the|a|an|some|any|my) )?((?!no\\b|not\\b|nothing\\b|it\\b|this\\b|that\\b|these\\b|those\\b|you\\b|me\\b|there\\b)[\\w'’ -]+?)"
     private const val PLEASE = "(?: please)?"
     // The way a local would put it, with a gap for the thing. The offline translator alone copies English word order.
     private val frames = listOf(
@@ -452,11 +461,14 @@ object TextLogic {
 
     private val negation = Regex("\\b(?:not?|never|none|nothing|without|cannot|(?:ca|do|does|did|wo|is|are|was|were|would|could|should|have|has|had|must|need)n['’]?t)\\b|[不没別别无無未]", RegexOption.IGNORE_CASE)
 
+    private val about = Regex("[\\u3400-\\u9fff]{1,3}|(?!(?:the|a|an|any|some|be|to|please)\\b)[A-Za-z]+")
+
     /** The best guess, plus the first other guess that turns a yes into a no or changes a number. Those must be asked, not assumed. */
     fun choices(guesses: List<String>): List<String> {
         val all = guesses.map(::heard).filter { it.isNotEmpty() }
         val best = all.firstOrNull() ?: return emptyList()
-        fun facts(s: String) = negation.findAll(s).count() to figures(spelled(s))
+        // What each "not" is about, so "no peanuts, add shrimp" and "add peanuts, no shrimp" differ.
+        fun facts(s: String) = negation.findAll(s).map { m -> about.find(s, m.range.last + 1)?.value?.lowercase()?.take(4) }.toList() to figures(spelled(countable(s)))
         return listOfNotNull(best, all.drop(1).firstOrNull { facts(it) != facts(best) })
     }
 
@@ -469,6 +481,7 @@ object TextLogic {
     /** Speech has no punctuation and the offline translator needs it: "Hello how much is a taxi" becomes "Hello." and "How much is a taxi?" */
     fun sentences(s: String): List<String> {
         val t = clean(s)
+        if (t.isEmpty()) return emptyList()
         val hi = greeting.find(t)
         val rest = if (hi == null) t else t.drop(hi.value.length)
         fun end(x: String) = x.replaceFirstChar { it.uppercase() }.let { if (it.last().isLetterOrDigit()) it + (if (asks.containsMatchIn(it)) "?" else ".") else it }
@@ -484,61 +497,87 @@ object TextLogic {
         // Words may stand for figures ("fifteen", 十五), but a figure on one side must have its match on the other.
         fun sure(s: String) = countable(s.replace(floors, "")) // 三楼 may rightly become "third floor"
         fun plain(s: String) = s.replace(Regex("(?<=\\d):00(?!\\d)"), "") // 7:00 is 七点
-        val a2 = figures(spelled(plain(a))); val b2 = figures(spelled(plain(b)))
-        return figures(plain(sure(a))).all { it in b2 } && figures(plain(sure(b))).all { it in a2 }
+        fun all(s: String) = listOf(figures(spelled(plain(s))), figures(plain(spelled(countable(s)))))
+        // English number words from ten up are never idle talk, unlike "one" or 十分 ("very").
+        fun must(s: String) = figures(plain(sure(s))).groupingBy { it }.eachCount() + figures(spelled(plain(s.replace(hanNumber, " ")))).filter { it.toBigDecimal() >= java.math.BigDecimal.TEN }.groupingBy { it }.eachCount()
+        // As often as it was said, too: 10:10 is not 10:00.
+        fun within(x: String, y: String) = must(x).all { (v, times) -> all(y).any { view -> view.count { it == v } >= times } }
+        return within(a, b) && within(b, a)
     }
 
-    private fun figures(s: String) = Regex("\\d+").findAll(s.replace(Regex("(?<=\\d),(?=\\d{3})"), "")).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
+    /** Amounts in one form: 1,200 and 1200, 15.50 and 15.5, 3万 and 30000 are the same; 15.05 and 15.5 are not. */
+    private fun figures(s: String) = Regex("(\\d+(?:\\.\\d+)?)\\s*([万亿])?").findAll(s.replace(Regex("(?<=\\d),(?=\\d{3})"), "")).map {
+        (it.groupValues[1].toBigDecimal() * when (it.groupValues[2]) { "万" -> 10_000; "亿" -> 100_000_000; else -> 1 }.toBigDecimal()).stripTrailingZeros().toPlainString() }.toList()
 
     private val ones = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(' ')
     private val tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(' ')
-    private val spoken = Regex("\\b(?:${(ones + tens).joinToString("|")})(?:[ -](?:and |a )?(?:${(ones + tens).joinToString("|")}|hundred|thousand))*\\b", RegexOption.IGNORE_CASE)
+    private val spoken = Regex("\\b(?:${(ones + tens).joinToString("|")}|an? (?=hundred|thousand))(?:(?:[ -]|(?<=a )|(?<=an ))(?:and |a )?(?:${(ones + tens).joinToString("|")}|hundred|thousand))*\\b", RegexOption.IGNORE_CASE)
     private val hanNumber = Regex("[零〇一二两三四五六七八九十百千万]+")
 
     /** Number words as figures, so "fifteen" and "fifty" can be told apart. A lone "one" or 一 is mostly not a number. */
     fun spelled(s: String): String = hanNumber.replace(spoken.replace(s.replace("点半", "点30")) { m ->
-        val out = mutableListOf<Int>(); var thousands = 0; var now = -1
+        val out = mutableListOf<Long>(); var thousands = 0L; var now = -1L
         fun flush() { if (thousands > 0 || now >= 0) out += thousands + maxOf(now, 0); thousands = 0; now = -1 }
         for (w in m.value.lowercase().split(' ', '-')) {
             val u = ones.indexOf(w); val t = tens.indexOf(w)
-            val v = if (u >= 0) u else (t + 2) * 10
+            val v = (if (u >= 0) u else (t + 2) * 10).toLong()
             when {
                 w == "hundred" && now > 0 -> now *= 100
                 w == "thousand" && now > 0 -> { thousands = now * 1000; now = -1 }
+                w == "a" && now < 0 && out.isEmpty() && thousands == 0L -> now = 1 // "a hundred and fifty"
                 u < 0 && t < 0 -> continue
                 now < 0 -> now = v
-                now >= 100 && now % 100 == 0 || now % 100 >= 20 && now % 10 == 0 && v in 1..9 -> now += v
+                now >= 100 && now % 100 == 0L || now % 100 >= 20 && now % 10 == 0L && v in 1..9 -> now += v
                 else -> { flush(); now = v }
             }
         }
         flush()
-        if (out == listOf(1)) m.value else out.joinToString(" ")
+        if (out == listOf(1L)) m.value else out.joinToString(" ")
     }) { m ->
         val z = m.value; val digits = "零一二三四五六七八九"
         fun d(c: Char) = if (c == '〇') 0 else if (c == '两') 2 else digits.indexOf(c)
         if (z == "一" || z.all { it in "百千万" }) z
         else if (z.none { it in "十百千万" }) z.map { d(it) }.joinToString("")
         else {
-            var total = 0L; var part = 0L; var n = 0L
+            // People drop the last unit: 一百二 is 120 and 三万五 is 35000. A 零 says otherwise: 一百零二 is 102.
+            var total = 0L; var part = 0L; var n = 0L; var next = 1L
+            fun unit(u: Long) { part += maxOf(n, 1) * u; n = 0; next = u / 10 }
             for (c in z) when (c) {
-                '十' -> { part += maxOf(n, 1) * 10; n = 0 }
-                '百' -> { part += maxOf(n, 1) * 100; n = 0 }
-                '千' -> { part += maxOf(n, 1) * 1000; n = 0 }
-                '万' -> { total += (part + n) * 10_000; part = 0; n = 0 }
-                else -> n = d(c).toLong()
+                '十' -> unit(10)
+                '百' -> unit(100)
+                '千' -> unit(1000)
+                '万' -> { total += (part + n) * 10_000; part = 0; n = 0; next = 1000 }
+                else -> { n = d(c).toLong(); if (n == 0L) next = 1 }
             }
-            "${total + part + n}"
+            "${total + part + n * next}"
         }
     }
 
-    private val floors = Regex("[零〇一二两三四五六七八九十百千]+(?=[楼层号])")
-    private val counted = Regex("[零〇一二两三四五六七八九十百千]+(?=点(?!击|开|赞|餐|单|心)|元|块|号|楼|层|分钟|小时|天)")
+    private val floors = Regex("[零〇一二两三四五六七八九十百千万]+(?=[楼层号])")
+    private val half = Regex("([零〇一二两三四五六七八九十]{1,3}|(?<!\\d)\\d{1,2})点半")
+    private val afterPoint = Regex("([零〇一二两三四五六七八九十]{1,3})点([一三]刻|[零〇一二三四五六七八九十]+)(?!点)(分(?!钟|之))?")
+    private val counted = Regex("(?<!\\d)[零〇一二两三四五六七八九十百千万]+(?=点(?!击|开|赞|餐|单|心)|元|块|号|楼|层|分钟|小时|天)|" +
+        "(?<![零〇一二两三四五六七八九十百千万第])[一二两三四五六七八九][零〇一二两三四五六七八九十]*[百千万][零〇一二两三四五六七八九十百千万]*(?=$|[吧啊呢吗，。！？,.!? ])") // a price said alone: 一百二, 三万五
 
     /** 七点到十点 -> 7:00到10:00. The offline translator drops numbers written as characters, and only figures can be checked. */
-    fun countable(s: String) = counted.replace(s.replace("点半", "点30分")) { if (it.value == "一") it.value else spelled(it.value) }
+    fun countable(s: String) = counted.replace(afterPoint.replace(half.replace(s) { "${spelled(it.groupValues[1]).replace("一", "1")}:30" }) { m ->
+        val (h, tail, end) = m.destructured
+        val hour = spelled(h).let { if (it == "一") "1" else it }
+        when {
+            tail.endsWith("刻") -> "$hour:${if (tail[0] == '一') 15 else 45}"
+            // 三点五 is 3.5, but 三点十五, 三点零五 and 三点五分 are times.
+            end.isEmpty() && '十' !in tail && !(tail.length == 2 && tail[0] in "零〇") -> hour + "." + tail.map { spelled("$it$it")[0] }.joinToString("")
+            else -> "$hour:${spelled(tail.trimStart('零', '〇')).let { if (it == "一") "1" else it }.padStart(2, '0')}"
+        }
+    }) { if (it.value == "一") it.value else spelled(it.value) }
         .replace(Regex("(?<!\\d)(\\d{1,2})点(\\d{1,2})分")) { "${it.groupValues[1]}:${it.groupValues[2].padStart(2, '0')}" }
         .replace(Regex("(?<![\\d.])(\\d{1,2})点(?![\\d击开赞餐单心半])"), "$1:00") // "7点" came back as 7pm
         .replace(Regex("(\\d)块钱?(?=[，。！？,.!? ]|$)"), "$1元")
+
+    private val question = Regex("^(?:what|which|where|when|who|why|how|is|are|was|were|does|did|can|could|should|would|will|am i|(?:do|have) (?:i|you|we|they)|has (?:it|he|she|the|my)|tell me|explain|translate)\\b.*|.*[?？]$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    /** "Is this spicy" is a question; "order lunch" is something to get done. Speech often comes without a question mark. */
+    fun isQuestion(s: String) = question.matches(s.trim())
 
     /** Sits on the right, where the reader's own messages are. */
     fun isMine(l: List<Line>, w: Int) = l.isNotEmpty() && l.minOf { it.left } > w - l.maxOf { it.right }
@@ -557,7 +596,7 @@ object TextLogic {
     }
 
     /** Every private number that was held back is there exactly once, and none was made up. */
-    fun whole(s: String, count: Int) = Regex("""\[#(\d+)]""").findAll(s).map { it.groupValues[1].toInt() }.sorted().toList() == (1..count).toList()
+    fun whole(s: String, count: Int) = Regex("""\[#\d+]""").findAll(s).map { it.value }.sorted().toList() == (1..count).map { "[#$it]" }.sorted()
 
     /** Sentences of one line of pasted text, each with its own end mark. 3.50 and 8:30 are not ends. */
     fun split(row: String): List<String> = clean(row).split(Regex("""(?<=[。！？；])|(?<=[.!?])\s+""")).map { it.trim() }.filter { it.isNotEmpty() }
@@ -610,7 +649,7 @@ object TextLogic {
     fun decodeBatch(reply: String, count: Int): Map<Int, String> =
         reply.lines().mapNotNull { row ->
             val m = Regex("""^\s*(\d+)\s*\|\s*(.+?)\s*$""").find(row) ?: return@mapNotNull null
-            val i = m.groupValues[1].toInt() - 1
+            val i = (m.groupValues[1].toIntOrNull() ?: return@mapNotNull null) - 1
             if (i in 0 until count) i to m.groupValues[2] else null
         }.toMap()
 

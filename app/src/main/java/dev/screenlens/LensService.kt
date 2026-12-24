@@ -2,6 +2,7 @@ package dev.screenlens
 
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -53,14 +54,26 @@ class LensService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper()) // our own, so everything pending dies with the service
 
     private val liveTick = Runnable { liveCapture() }
-    private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { setLive(false); clearOverlay() }
+    private val screenState = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Intent.ACTION_SCREEN_OFF) { setLive(false); clearOverlay() }
+            // Unlocking says so itself; the lock may still be closing at that moment.
+            locked = i.action != Intent.ACTION_USER_PRESENT && isLocked()
+            showBubble(!Front.showing)
+        }
     }
+
+    /** The button is not drawn on the lock screen or the always-on display. */
+    private var locked = false
+
+    private fun isLocked() = !getSystemService(PowerManager::class.java).isInteractive ||
+        getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     override fun onServiceConnected() {
         instance = this
         wm = getSystemService(WindowManager::class.java)
-        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(screenState, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) })
+        locked = isLocked()
         addBubble()
     }
 
@@ -70,7 +83,7 @@ class LensService : AccessibilityService() {
         instance = null
         live = false; generation++
         main.removeCallbacksAndMessages(null)
-        runCatching { unregisterReceiver(screenOff) }
+        runCatching { unregisterReceiver(screenState) }
         clearOverlay()
         bubble?.let { runCatching { wm.removeView(it) } }
         super.onDestroy()
@@ -81,7 +94,10 @@ class LensService : AccessibilityService() {
         // Our own labels, ring and bubble also raise events; they are not the app moving.
         // They arrive as a bare View; checking the window list instead loses a race with the window being added.
         if (pkg == packageName && moved(e) && e.className == "android.view.View") return
-        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) current = pkg
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            current = pkg
+            if (locked && !isLocked()) { locked = false; showBubble(!Front.showing) } // in case the unlock was not announced
+        }
         if (pkg == packageName && e.className?.startsWith("dev.screenlens.Lens") == true) { clearOverlay(); return }
         val slider = if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) smallSlider(e) else null
         if (slider != null) { // a sliding banner: only its own labels are out of date
@@ -150,7 +166,7 @@ class LensService : AccessibilityService() {
         if (!live) return
         if (System.currentTimeMillis() - liveSince > 15 * 60_000) { setLive(false); toast("Live labels turned off after 15 minutes to save battery."); return }
         if (busy) { schedule(); return }
-        if (rootInActiveWindow?.packageName == packageName && current.startsWith("dev.screenlens") && LensActivity.visible) return
+        if (rootInActiveWindow?.packageName == packageName && current.startsWith("dev.screenlens") && (LensActivity.visible || Front.showing)) return
         val gen = ++generation
         busy = true
         val window = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
@@ -191,7 +207,7 @@ class LensService : AccessibilityService() {
             clearOverlay()
             bubble?.visibility = View.INVISIBLE
             main.postDelayed({
-                takeScreenshot(Display.DEFAULT_DISPLAY, Lens.grab, callback { b, e -> bubble?.visibility = View.VISIBLE; done(b, e) })
+                takeScreenshot(Display.DEFAULT_DISPLAY, Lens.grab, callback { b, e -> showBubble(!Front.showing); done(b, e) })
             }, 100)
         }
     }
@@ -223,7 +239,7 @@ class LensService : AccessibilityService() {
                     main.postDelayed({ capture(attempt + 1) }, 350)
                     return@callback
                 }
-                bubble?.visibility = View.VISIBLE
+                showBubble(!Front.showing)
                 if (b == null) { toast("Could not read this screen (error $error)"); return@callback }
                 val app = rootInActiveWindow?.packageName?.toString() ?: current
                 Lens.work.execute {
@@ -299,7 +315,7 @@ class LensService : AccessibilityService() {
             if (Build.VERSION.SDK_INT < 34 || window == null) { ring(r); return@postDelayed }
             val at = Rect().also { window.getBoundsInScreen(it) }
             takeScreenshotOfWindow(window.id, Lens.grab, callback { b, _ ->
-                val same = b == null || looksSame(shot.bitmap, r, b, Rect(r).apply { offset(-at.left, -at.top) })
+                val same = b != null && looksSame(shot.bitmap, r, b, Rect(r).apply { offset(-at.left, -at.top) })
                 b?.recycle()
                 if (same) ring(r) else if (attempt < 4) pointAt(r, shot, attempt + 1) // still sliding back into view
                 else toast("That screen has changed. Tap the bubble again.")
@@ -313,7 +329,7 @@ class LensService : AccessibilityService() {
             val t = Bitmap.createScaledBitmap(Bitmap.createBitmap(s, c.left, c.top, c.width(), c.height()), 32, 12, true)
             return IntArray(32 * 12).also { t.getPixels(it, 0, 32, 0, 0, 32, 12) }
         }
-        val x = sample(a, ra) ?: return true; val y = sample(b, rb) ?: return true
+        val x = sample(a, ra) ?: return false; val y = sample(b, rb) ?: return false
         return x.indices.sumOf { abs(Color.luminance(x[it]) - Color.luminance(y[it])).toDouble() } / x.size < .06
     }
 
@@ -328,7 +344,8 @@ class LensService : AccessibilityService() {
         main.postDelayed({ if (overlay === o) clearOverlay() }, 10_000)
     }
 
-    fun showBubble(on: Boolean) { bubble?.visibility = if (on) View.VISIBLE else View.INVISIBLE }
+    fun showBubble(on: Boolean) { if (!on && live) clearOverlay() // labels for the app behind do not belong on our own page
+        bubble?.visibility = if (on && !locked) View.VISIBLE else View.INVISIBLE }
 
     private fun addOverlay(v: View) = wm.addView(v, params(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.FLAG_NOT_TOUCHABLE))
 
@@ -354,6 +371,7 @@ class LensService : AccessibilityService() {
         val size = (50 * d.density).toInt()
         val p = params(size, size, 0).apply { x = d.widthPixels - size - 8; y = d.heightPixels / 3 }
         bubble = Bubble(p).also { wm.addView(it, p) }
+        showBubble(!Front.showing)
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()

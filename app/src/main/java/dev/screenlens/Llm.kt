@@ -113,7 +113,7 @@ class Llm(private val store: Store) {
         if (json) body.put("response_format", JSONObject().put("type", "json_object"))
         val failures = mutableListOf<String>()
         for (route in open) {
-            if (System.currentTimeMillis() - now > 15_000) { failures += "Stopped after a slow connection. Try again."; break }
+            if (System.currentTimeMillis() - now > 20_000) { failures += "Stopped after a slow connection. Try again."; break }
             try { return post(route, body, 10_000 + maxTokens * 12) } catch (e: LlmError) {
                 failures += "${route.label}: ${e.message}"
                 if (!e.tryNext) break
@@ -180,7 +180,7 @@ class Llm(private val store: Store) {
             if (u.scheme == "https") return true
             if (u.scheme != "http") return false
             val p = h.split('.').mapNotNull { it.toIntOrNull() }
-            return h.endsWith(".ts.net") || h == "10.0.2.2" || (p.size == 4 && h.count { it == '.' } == 3 && p[0] == 100 && p[1] in 64..127)
+            return h.endsWith(".ts.net") || h == "10.0.2.2" || (p.size == 4 && h.count { it == '.' } == 3 && p.all { it in 0..255 } && p[0] == 100 && p[1] in 64..127)
         }
 
         fun dataUri(b: Bitmap): String {

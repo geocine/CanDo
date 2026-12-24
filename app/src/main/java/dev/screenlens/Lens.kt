@@ -49,7 +49,7 @@ object Task {
     val history: List<String> get() { expire(); return steps.toList() }
 
     fun remember(question: String, answer: String) {
-        steps += "Q ${question.take(80)} A ${answer.take(160)}"
+        steps += "Q ${TextLogic.mask(question).take(80)} A ${TextLogic.mask(answer).take(160)}" // sent again with the next question; mask first, or a cut number is not recognised
         while (steps.size > 3) steps.removeFirst()
         touched = System.currentTimeMillis()
     }
@@ -61,6 +61,7 @@ object Task {
 /** Our own full-screen pages hide the bubble while any of them is showing. */
 object Front {
     private var count = 0
+    val showing get() = count > 0
     fun enter() { count++; LensService.instance?.showBubble(false) }
     fun leave() { if (--count == 0) LensService.instance?.showBubble(true) }
 }

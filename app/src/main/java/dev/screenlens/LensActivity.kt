@@ -62,6 +62,10 @@ class LensActivity : Activity() {
     private var lastQuestion: String? = null
     private val ui by lazy { Ui(this) }
     private fun dp(v: Int) = ui.dp(v)
+    private var waiting: String? = null // said while an answer was still on its way
+    private val mic by lazy { Dictation(this, ui, "Speak", {
+        hideKeys(); speaker.hush(); out.text = "Ask a question, or say what you want to do."
+    }, { out.text = "“$it”" }, { out.text = it }, ::go) }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -71,8 +75,14 @@ class LensActivity : Activity() {
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); open(i) }
     override fun onStart() { super.onStart(); visible = true; Front.enter() }
-    override fun onDestroy() { speaker.close(); super.onDestroy() }
-    override fun onStop() { super.onStop(); visible = false; Front.leave() }
+    override fun onDestroy() { mic.close(); speaker.close(); super.onDestroy() }
+    override fun onStop() { super.onStop(); visible = false; Front.leave(); mic.stop() }
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, p, r)
+        mic.allowed(r)
+    }
+
 
     private fun build() {
         view = LensView(this) { onSelection() }
@@ -84,7 +94,7 @@ class LensActivity : Activity() {
             ui.style(this)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_SEND
-            setOnEditorActionListener { _, _, _ -> next(); true }
+            setOnEditorActionListener { _, _, _ -> go(goal.text.toString()); true }
         }
         showMe = ui.button("Show me where", Ui.ACCENT) { pointAtTarget() }
         improve = ui.button("Better translation") { improveNow() }
@@ -121,6 +131,7 @@ class LensActivity : Activity() {
             addView(note)
             addView(chipRow.apply { isHorizontalScrollBarEnabled = false; addView(chips) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             addView(goal, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
+            addView(mic.button, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
         mode = small("Circle") {
             view.circling = !view.circling
@@ -184,6 +195,7 @@ class LensActivity : Activity() {
 
     private fun open(i: Intent) {
         val id = ++run
+        mic.stop(); waiting = null
         Task.expire()
         goal.setText(Task.goal)
         lines = emptyList(); shot = null; lastQuestion = null
@@ -218,7 +230,7 @@ class LensActivity : Activity() {
                 view.invalidate(); enable(true)
                 if (read.isFailure || found.isEmpty() || (missing > 0 && !Lens.modelReady)) showPanel(true)
                 list.text = if (s.photo && TextLogic.dishes(found, s.tilt).count { it.price != null } >= 2) "Menu" else "List"
-                out.text = when {
+                if (!mic.listening) out.text = when { // not over what is being said
                     read.isFailure -> "Reading the text failed. You can still press Look at picture."
                     found.isEmpty() -> if (s.picked) "No text found in this picture." else if (s.photo) "No text found. Try again closer, with more light and less shine." else "No text found. If the screen looks black, this app blocks screenshots."
                     s.photo -> "Tap any text to read it, or ask below."
@@ -237,7 +249,24 @@ class LensActivity : Activity() {
 
     private fun caution(s: String?) { warn.text = s?.let { "⚠  $it" }; warn.visibility = if (s == null) View.GONE else View.VISIBLE }
 
-    private fun enable(on: Boolean) = askButtons.forEach { it.isEnabled = on }
+    private fun enable(on: Boolean) {
+        askButtons.forEach { it.isEnabled = on }
+        if (on) view.post { if (askButtons[0].isEnabled) waiting?.let { waiting = null; go(it) } } // after whatever just finished has been shown
+    }
+
+    private fun hideKeys() { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(goal.windowToken, 0); goal.clearFocus() }
+
+    /** What was said or typed: a question is asked as it is, anything else becomes the goal. */
+    private fun go(said: String) {
+        val q = said.trim()
+        if (q.isEmpty()) { next(); return }
+        if (!askButtons[0].isEnabled) { waiting = q; note.text = "Next: “$q”"; return }
+        if (shot?.photo == true || view.selected.isNotEmpty() || view.hasLoop || TextLogic.isQuestion(q)) {
+            goal.setText(Task.goal)
+            lastQuestion = q // for Look at picture, if there is no text to go by
+            ask(q, false, "“$q”\n\n")
+        } else { goal.setText(q); next() }
+    }
 
     private fun onSelection() {
         lastQuestion = null
@@ -278,13 +307,12 @@ class LensActivity : Activity() {
         ask(q, false)
     }
 
-    private fun ask(question: String, wantPicture: Boolean) {
+    private fun ask(question: String, wantPicture: Boolean, head: String = "") {
         val s = shot ?: return
         if (!askButtons[0].isEnabled) return // the keyboard's Send key while an answer is on its way
         val id = run
         Task.goal = goal.text.toString().trim()
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(goal.windowToken, 0)
-        goal.clearFocus()
+        mic.stop(); hideKeys()
         val selected = view.selected.map { it.id }
         val loop = view.loopBounds
         val icon = selected.isEmpty() && loop != null
@@ -295,7 +323,7 @@ class LensActivity : Activity() {
         }
         lastQuestion = question
         enable(false); showMe.visibility = View.GONE; view.target = null
-        out.text = "Thinking…"; note.text = ""; caution(null)
+        out.text = head + "Thinking…"; note.text = ""; caution(null)
         val snapshot = lines
         Lens.net.execute {
             val r = runCatching {
@@ -314,14 +342,14 @@ class LensActivity : Activity() {
                     val target = snapshot.firstOrNull { it.id == a.targetId }
                     val moved = view.selected.map { it.id } != selected
                     caution(a.warning ?: if (target != null && TextLogic.spendsMoney(target.text)) PAYS else null)
-                    out.text = (if (moved) "About what you had circled before:\n" else "") + a.text +
+                    out.text = (if (moved) "About what you had circled before:\n" else "") + head + a.text +
                         (if (a.needsImage && !sendPicture) "\n\nPress “Look at picture” for a surer answer." else "")
                     note.text = usage(if (sendPicture) "text and a picture" else "text only", reply)
                     view.target = target; showPanel(true, target)
                     showMe.visibility = if (view.target != null && LensService.instance != null && !s.photo) View.VISIBLE else View.GONE
                     chipRow.post { chipRow.smoothScrollTo(0, 0) } // Show me where is the first button
                     Task.remember(question, a.text)
-                }, { out.text = it.message ?: "Something went wrong." })
+                }, { out.text = head + (it.message ?: "Something went wrong.") })
             }
         }
     }

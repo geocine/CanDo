@@ -209,7 +209,8 @@ class ListActivity : Activity() {
                     else {
                         // Keep what was already picked when the AI corrects a misread name.
                         val byLine = Order.dishes.associateBy { it.id }
-                        found.forEach { d -> byLine[d.id]?.takeIf { it.zh != d.zh }?.let { old -> Order.picked.remove(old.zh)?.let { Order.picked[d.zh] = it } } }
+                        val moved = found.mapNotNull { d -> byLine[d.id]?.takeIf { it.zh != d.zh }?.let { old -> Order.picked.remove(old.zh)?.let { d.zh to it } } }
+                        moved.forEach { (zh, n) -> Order.picked[zh] = (Order.picked[zh] ?: 0) + n }
                         Order.dishes = found
                         explain.text = "Explain again"
                     }
