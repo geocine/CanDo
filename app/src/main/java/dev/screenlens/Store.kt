@@ -35,6 +35,8 @@ class Store(ctx: Context) {
 
     /** Multiplies every text size in the app and the labels. */
     var textScale: Float get() = prefs.getFloat("size", 1f); set(v) = prefs.edit().putFloat("size", v).apply()
+    var talkAi: Boolean get() = prefs.getBoolean("natural", true); set(v) = prefs.edit().putBoolean("natural", v).apply()
+    var stay: String get() = secret("stay"); set(v) = putSecret("stay", v)
     /** Chinese sentences ticked on the order card. */
     var wishes: Set<String> get() = prefs.getStringSet("wish", emptySet())!!.toSet(); set(v) = prefs.edit().putStringSet("wish", v).apply()
 

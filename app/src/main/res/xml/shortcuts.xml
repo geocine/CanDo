@@ -2,4 +2,13 @@
     <shortcut android:shortcutId="camera" android:enabled="true" android:icon="@mipmap/icon" android:shortcutShortLabel="@string/camera">
         <intent android:action="android.intent.action.VIEW" android:targetPackage="dev.screenlens" android:targetClass="dev.screenlens.CameraActivity" />
     </shortcut>
+    <shortcut android:shortcutId="paste" android:enabled="true" android:icon="@mipmap/icon" android:shortcutShortLabel="@string/paste">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="dev.screenlens" android:targetClass="dev.screenlens.PasteActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="talk" android:enabled="true" android:icon="@mipmap/icon" android:shortcutShortLabel="@string/talk">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="dev.screenlens" android:targetClass="dev.screenlens.TalkActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="phrases" android:enabled="true" android:icon="@mipmap/icon" android:shortcutShortLabel="@string/phrases">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="dev.screenlens" android:targetClass="dev.screenlens.PhrasesActivity" />
+    </shortcut>
 </shortcuts>

@@ -32,12 +32,18 @@ class Ui(private val ctx: Context) {
 
     fun button(s: String, color: Int = RAISED, click: () -> Unit) = Button(ctx).apply {
         text = s; isAllCaps = false; textSize = 15f * zoom; gravity = Gravity.CENTER
-        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(MUTED, INK)))
-        background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), box(color, 12), null)
+        paint(this, color)
         stateListAnimator = null
         minWidth = 0; minimumWidth = 0; minHeight = dp(48); minimumHeight = dp(48)
         setPadding(dp(16), dp(8), dp(16), dp(8))
         setOnClickListener { click() }
+    }
+
+    /** Fill and matching text colour together, so a switched-on button stays readable. */
+    fun paint(b: Button, fill: Int, radius: Int = 12, line: Int? = null) {
+        val ink = onto(fill)
+        b.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(Color.argb(150, Color.red(ink), Color.green(ink), Color.blue(ink)), ink)))
+        b.background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, Color.red(ink), Color.green(ink), Color.blue(ink))), box(fill, radius, line), null)
     }
 
     fun style(e: EditText) = e.apply {
@@ -59,15 +65,20 @@ class Ui(private val ctx: Context) {
     }
 
     companion object {
-        val BACK = Color.rgb(14, 18, 21)
-        val PANEL = Color.rgb(24, 30, 34)
-        val FIELD = Color.rgb(16, 21, 24)
-        val RAISED = Color.rgb(48, 58, 65)
-        val LINE = Color.rgb(54, 64, 71)
-        val INK = Color.rgb(238, 242, 244)
-        val MUTED = Color.rgb(160, 172, 180)
-        val ACCENT = Color.rgb(11, 110, 99)
-        val GOOD = Color.rgb(94, 214, 180)
-        val WARN = Color.rgb(255, 190, 92)
+        // The panda icon's colours: black behind, sunny yellow to press, cream to read, coral for care.
+        val BACK = Color.rgb(10, 11, 14)
+        val PANEL = Color.rgb(24, 26, 32)
+        val FIELD = Color.rgb(16, 17, 22)
+        val RAISED = Color.rgb(44, 47, 56)
+        val LINE = Color.rgb(58, 62, 73)
+        val INK = Color.rgb(255, 248, 236)
+        val MUTED = Color.rgb(184, 187, 196)
+        val ACCENT = Color.rgb(255, 201, 77)
+        val GOOD = Color.rgb(150, 238, 208)
+        val WARN = Color.rgb(255, 184, 170)
+        val CORAL = Color.rgb(255, 107, 87)
+        val DARK = Color.rgb(27, 31, 42)
+
+        fun onto(fill: Int) = if (Color.luminance(fill) > .3f) DARK else INK
     }
 }

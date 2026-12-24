@@ -43,6 +43,13 @@ data class Dish(
     val spicy: Int? = null, val about: String? = null,
 )
 
+data class Phrase(val group: String, val english: String, val zh: String)
+
+/** Something to send, with what it means so the reader can check it first. */
+data class Draft(val zh: String, val english: String)
+
+data class Drafts(val said: String?, val warning: String?, val replies: List<Draft>)
+
 data class Glyph(val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int)
 
 /** Pure functions only, so all of this is unit-testable off the phone. */
@@ -53,6 +60,9 @@ object TextLogic {
         Regex("""(?<!\d)\d{17}[\dXx](?!\d)"""),            // PRC ID card
         Regex("""(?<!\d)(?:\d[ -]?){13,19}(?!\d)"""),       // bank card
         Regex("""(?<!\d)(?:\+?86[ -]?)?1\d{2}[ -]?\d{4}[ -]?\d{4}(?!\d)"""), // mobile
+        Regex("""\+\d{1,3}[ -]?(?:\d[ -]?){6,12}\d(?!\d)"""), // any country
+        Regex("""(?<![\d¥￥$.,])[3689]\d{3}[ -]?\d{4}(?![\d.,元块])"""), // Singapore and Hong Kong
+        Regex("""(?i)\b(?:code|otp|pin|password)\b\D{0,12}\d{4,8}"""),
         Regex("""(?i)(?:护照|证件|passport)\D{0,8}[A-Z]{0,2}\d{6,9}"""),
         Regex("""(?:验证码|校验码|动态码|密码)\D{0,6}\d{4,8}"""),  // one-time codes
     )
@@ -378,6 +388,219 @@ object TextLogic {
         val ww = 100 * (l.right - l.left) / w; val hh = 100 * (l.bottom - l.top) / h
         val st = if (l.state.isEmpty()) "" else "(${l.state})"
         "${l.id} $x,$y,$ww,$hh${if (l.clickable) "*" else " "}${mask(l.text)}$st"
+    }
+
+    private val stamp = Regex("""^(?:(?:上午|下午|凌晨|早上|晚上|昨天|今天|星期.|周.)\s*)*\d{1,2}[:：]\d{2}(?:\s*[AaPp]\.?[Mm]\.?)?\W*$""")
+
+    /** Who said what, from which edge a bubble sits against. Leaves out the title bar, so the contact's name is not sent. */
+    fun conversation(lines: List<Line>, w: Int, h: Int): List<String> {
+        val groups = mutableListOf<MutableList<Line>>()
+        for (l in lines.filter { it.cy > h * .105f && it.cy < h * .93f && !it.state.startsWith("icon") && !stamp.matches(it.text) }.sortedBy { it.top }) {
+            val tall = l.bottom - l.top
+            // One row that was read in two parts, or the next row of the same bubble: close below, starting at the same place.
+            val g = groups.lastOrNull { val p = it.last(); (kotlin.math.abs(l.cy - p.cy) < tall * .4f && l.left - p.right in 0..tall * 2) || l.top - p.bottom < tall * .7f && l.top > p.cy && kotlin.math.abs(l.left - p.left) < tall }
+            if (g != null) g += l else groups += mutableListOf(l)
+        }
+        return groups.filter { g -> g.any { hasHan(it.text) } || g.sumOf { it.text.length } > 1 }.takeLast(12).map { g ->
+            val left = g.minOf { it.left }; val right = w - g.maxOf { it.right }
+            val who = when {
+                left > w * .2f && right > w * .2f && kotlin.math.abs(left - right) < w * .08f -> "NOTE"
+                left <= right -> "THEM"
+                else -> "ME"
+            }
+            "$who: ${mask(g.joinToString("") { l -> if (hasHan(l.text)) l.text else l.text + " " }.trim())}"
+        }
+    }
+
+    private fun bare(s: String) = s.lowercase().replace("'", "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().removePrefix("please ").removeSuffix(" please").replace("请问", "").trim()
+
+    /** A ready-made sentence that says the same, whatever the capitals and punctuation. */
+    fun phrase(said: String, all: List<Phrase>): Phrase? = bare(said).takeIf { it.length > 3 || hasHan(it) && it.length > 2 }?.let { s -> all.firstOrNull { bare(it.english) == s || bare(it.zh) == s } }
+
+    private class Frame(ask: String, val zh: String) { val r = Regex("^(?:$ask)$", RegexOption.IGNORE_CASE) }
+    private const val THING = "(?:(?:the|a|an|some|any|my) )?(?:nearest |closest )?((?!it\\b|this\\b|that\\b|these\\b|those\\b|you\\b|me\\b|there\\b)[\\w'’ -]+?)"
+    private const val PLEASE = "(?: please)?"
+    // The way a local would put it, with a gap for the thing. The offline translator alone copies English word order.
+    private val frames = listOf(
+        Frame("(?:where is|where's|where are|where can i find|do you know where) $THING(?: is)?$PLEASE", "请问{}在哪里？"),
+        Frame("(?:how do i|how can i|how to|can you tell me how to) (?:get|go) to $THING$PLEASE", "请问去{}怎么走？"),
+        Frame("(?:please |can you |could you |can you please |could you please )?(?:take|bring) me to $THING$PLEASE", "请带我去{}。"),
+        Frame("i (?:want|need|would like) to go to $THING$PLEASE|i'd like to go to $THING$PLEASE", "我想去{}。"),
+        Frame("(?:do you have|do you sell|have you got) $THING", "请问有{}吗？"),
+        Frame("(?:can|could|may) i (?:have|get) $THING$PLEASE|(?:can|could) you (?:give|get|bring) me $THING$PLEASE", "可以给我{}吗？"),
+        Frame("(?:i want|i'd like|i would like|i'll have|give me|please give me) (?!to\\b)$THING$PLEASE", "请给我{}。"),
+        Frame("(?:i am|i'm) (?:really |very |severely )?allergic to $THING", "我对{}过敏。"),
+        Frame("(?:no|without) $THING please|please (?:no|without) $THING", "请不要放{}。"),
+        Frame("(?:i do not|i don't|i can't|i cannot) eat $THING", "我不能吃{}。"),
+    )
+    private val clause = Regex("\\b(?:and|or|but|because|that|which|who|if|when|then|so|not|is|are|will|can|before|after|for|with|without|from)\\b", RegexOption.IGNORE_CASE)
+    private val sameThing = Regex("\\b(?:bathroom|restroom|rest room|washroom|comfort room|wash room|cr|loo)\\b", RegexOption.IGNORE_CASE)
+
+    /** A Chinese sentence with a {} and the English thing that goes in it. Null when the sentence is not that simple. */
+    fun frame(s: String): Pair<String, String>? {
+        val t = s.trim().trimEnd('?', '.', '!').replace('’', '\'').replace(",", "").replace(sameThing, "toilet")
+        return frames.firstNotNullOfOrNull { f -> f.r.find(t)?.let { m -> f.zh to m.groupValues.drop(1).first { it.isNotEmpty() }.trim() } }
+            ?.takeIf { (_, x) -> x.count { it == ' ' } < 5 && !clause.containsMatchIn(x) }
+    }
+
+    /** Speech arrives as "你 好" and "8 30". */
+    fun heard(s: String): String = s.replace(Regex("(?<=[\\u3400-\\u9fff\\d])\\s+(?=[\\u3400-\\u9fff])|(?<=[\\u3400-\\u9fff])\\s+(?=\\d)"), "")
+        .replace(Regex("(?<![\\d:.])(1?\\d|2[0-3]) ([0-5]\\d)(?! ?[\\d%])"), "$1:$2").trim(' ', '”', '“', '"')
+        .replace(Regex("\\b(have|has|got) (a )?(?:high )?favou?r$", RegexOption.IGNORE_CASE), "$1 a fever") // how "fever" is heard with a Filipino accent
+
+    private val negation = Regex("\\b(?:not?|never|none|nothing|without|cannot|(?:ca|do|does|did|wo|is|are|was|were|would|could|should|have|has|had|must|need)n['’]?t)\\b|[不没別别无無未]", RegexOption.IGNORE_CASE)
+
+    /** The best guess, plus the first other guess that turns a yes into a no or changes a number. Those must be asked, not assumed. */
+    fun choices(guesses: List<String>): List<String> {
+        val all = guesses.map(::heard).filter { it.isNotEmpty() }
+        val best = all.firstOrNull() ?: return emptyList()
+        fun facts(s: String) = negation.findAll(s).count() to figures(spelled(s))
+        return listOfNotNull(best, all.drop(1).firstOrNull { facts(it) != facts(best) })
+    }
+
+    // "No" is a greeting only with a comma: "no peanuts please" must stay whole.
+    private val greeting = Regex("^(hello|hi|hey|excuse me|sorry|yes|no(?=,)|ok|okay|thank you|thanks)[, ]+(?=\\S+ \\S+)", RegexOption.IGNORE_CASE)
+    private val asks = Regex("^(who|what|where|when|why|which|how|is|are|am|was|were|do|does|did|can|could|will|would|should|may|have|has)\\b", RegexOption.IGNORE_CASE)
+    private val priceAsked = listOf(Regex("^how much (?:is|are|for) (.+?)(?: cost)?$", RegexOption.IGNORE_CASE), Regex("^how much (?:does|do|will|would) (.+?) cost(.*)$", RegexOption.IGNORE_CASE),
+        Regex("^what(?:'s| is) the price of (.+)$", RegexOption.IGNORE_CASE))
+
+    /** Speech has no punctuation and the offline translator needs it: "Hello how much is a taxi" becomes "Hello." and "How much is a taxi?" */
+    fun sentences(s: String): List<String> {
+        val t = clean(s)
+        val hi = greeting.find(t)
+        val rest = if (hi == null) t else t.drop(hi.value.length)
+        fun end(x: String) = x.replaceFirstChar { it.uppercase() }.let { if (it.last().isLetterOrDigit()) it + (if (asks.containsMatchIn(it)) "?" else ".") else it }
+        return listOfNotNull(hi?.let { end(it.groupValues[1]) }, end(rest))
+    }
+
+    /** The thing whose price is asked. The offline translator turns "how much" into "how many", so that part is written by hand. */
+    fun pricedThing(s: String): String? = priceAsked.firstNotNullOfOrNull { r -> r.find(s.trim().trimEnd('?', '.'))?.let { m -> m.groupValues.drop(1).joinToString("") } }
+        ?.takeUnless { it.lowercase() in setOf("it", "this", "that", "these", "those") || ',' in it }
+
+    /** Every figure said is also in the translation. Prices and times are where a slip costs most. */
+    fun sameFigures(a: String, b: String): Boolean {
+        // Words may stand for figures ("fifteen", 十五), but a figure on one side must have its match on the other.
+        fun sure(s: String) = countable(s.replace(floors, "")) // 三楼 may rightly become "third floor"
+        fun plain(s: String) = s.replace(Regex("(?<=\\d):00(?!\\d)"), "") // 7:00 is 七点
+        val a2 = figures(spelled(plain(a))); val b2 = figures(spelled(plain(b)))
+        return figures(plain(sure(a))).all { it in b2 } && figures(plain(sure(b))).all { it in a2 }
+    }
+
+    private fun figures(s: String) = Regex("\\d+").findAll(s.replace(Regex("(?<=\\d),(?=\\d{3})"), "")).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
+
+    private val ones = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(' ')
+    private val tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(' ')
+    private val spoken = Regex("\\b(?:${(ones + tens).joinToString("|")})(?:[ -](?:and |a )?(?:${(ones + tens).joinToString("|")}|hundred|thousand))*\\b", RegexOption.IGNORE_CASE)
+    private val hanNumber = Regex("[零〇一二两三四五六七八九十百千万]+")
+
+    /** Number words as figures, so "fifteen" and "fifty" can be told apart. A lone "one" or 一 is mostly not a number. */
+    fun spelled(s: String): String = hanNumber.replace(spoken.replace(s.replace("点半", "点30")) { m ->
+        val out = mutableListOf<Int>(); var thousands = 0; var now = -1
+        fun flush() { if (thousands > 0 || now >= 0) out += thousands + maxOf(now, 0); thousands = 0; now = -1 }
+        for (w in m.value.lowercase().split(' ', '-')) {
+            val u = ones.indexOf(w); val t = tens.indexOf(w)
+            val v = if (u >= 0) u else (t + 2) * 10
+            when {
+                w == "hundred" && now > 0 -> now *= 100
+                w == "thousand" && now > 0 -> { thousands = now * 1000; now = -1 }
+                u < 0 && t < 0 -> continue
+                now < 0 -> now = v
+                now >= 100 && now % 100 == 0 || now % 100 >= 20 && now % 10 == 0 && v in 1..9 -> now += v
+                else -> { flush(); now = v }
+            }
+        }
+        flush()
+        if (out == listOf(1)) m.value else out.joinToString(" ")
+    }) { m ->
+        val z = m.value; val digits = "零一二三四五六七八九"
+        fun d(c: Char) = if (c == '〇') 0 else if (c == '两') 2 else digits.indexOf(c)
+        if (z == "一" || z.all { it in "百千万" }) z
+        else if (z.none { it in "十百千万" }) z.map { d(it) }.joinToString("")
+        else {
+            var total = 0L; var part = 0L; var n = 0L
+            for (c in z) when (c) {
+                '十' -> { part += maxOf(n, 1) * 10; n = 0 }
+                '百' -> { part += maxOf(n, 1) * 100; n = 0 }
+                '千' -> { part += maxOf(n, 1) * 1000; n = 0 }
+                '万' -> { total += (part + n) * 10_000; part = 0; n = 0 }
+                else -> n = d(c).toLong()
+            }
+            "${total + part + n}"
+        }
+    }
+
+    private val floors = Regex("[零〇一二两三四五六七八九十百千]+(?=[楼层号])")
+    private val counted = Regex("[零〇一二两三四五六七八九十百千]+(?=点(?!击|开|赞|餐|单|心)|元|块|号|楼|层|分钟|小时|天)")
+
+    /** 七点到十点 -> 7:00到10:00. The offline translator drops numbers written as characters, and only figures can be checked. */
+    fun countable(s: String) = counted.replace(s.replace("点半", "点30分")) { if (it.value == "一") it.value else spelled(it.value) }
+        .replace(Regex("(?<!\\d)(\\d{1,2})点(\\d{1,2})分")) { "${it.groupValues[1]}:${it.groupValues[2].padStart(2, '0')}" }
+        .replace(Regex("(?<![\\d.])(\\d{1,2})点(?![\\d击开赞餐单心半])"), "$1:00") // "7点" came back as 7pm
+        .replace(Regex("(\\d)块钱?(?=[，。！？,.!? ]|$)"), "$1元")
+
+    /** Sits on the right, where the reader's own messages are. */
+    fun isMine(l: List<Line>, w: Int) = l.isNotEmpty() && l.minOf { it.left } > w - l.maxOf { it.right }
+
+    /** They write Traditional characters, as in Hong Kong and Taiwan. */
+    fun traditional(chat: List<String>) = chat.filter { it.startsWith("THEM") }.sumOf { l -> l.count { it in "們這個說話時會為還過來沒對開關點嗎麼間樣學國車書買賣錢請謝見聽讓愛歡廣" } } >= 2
+
+    /** Private numbers in the reader's own words stay on the phone and are put back into the finished reply. */
+    fun hide(s: String): Pair<String, List<String>> {
+        val kept = mutableListOf<String>()
+        return sensitive.fold(s) { acc, r -> r.replace(acc) { m ->
+            // "passport is E123": the word is needed for the translation, only the number is private.
+            val word = if ('@' in m.value) "" else Regex("""^(.*?)(?=[A-Z]{0,2}\d|\+)""").find(m.value)?.value.orEmpty()
+            kept += m.value.drop(word.length); "$word[#${kept.size}]"
+        } } to kept
+    }
+
+    /** Every private number that was held back is there exactly once, and none was made up. */
+    fun whole(s: String, count: Int) = Regex("""\[#(\d+)]""").findAll(s).map { it.groupValues[1].toInt() }.sorted().toList() == (1..count).toList()
+
+    /** Sentences of one line of pasted text, each with its own end mark. 3.50 and 8:30 are not ends. */
+    fun split(row: String): List<String> = clean(row).split(Regex("""(?<=[。！？；])|(?<=[.!?])\s+""")).map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** Rows of a tall picture in parts that overlap by [lap] on each side. */
+    fun bands(height: Int, step: Int, lap: Int): List<IntRange> = (0 until height step step).map { maxOf(0, it - lap) until minOf(height, it + step + lap) }
+
+    /** The size to open a picture at: small enough to hold in memory, but a scrolling screenshot keeps its readable width. */
+    fun fitPicture(w: Int, h: Int): Pair<Int, Int> {
+        val long = maxOf(w, h).toDouble(); val short = minOf(w, h).toDouble()
+        val k = minOf(1.0, if (long > short * 2.6) minOf(1440 / short, 15000 / long, kotlin.math.sqrt(18e6 / (long * short))) else 3200 / long)
+        return if (k == 1.0) w to h else maxOf(1, (w * k).toInt()) to maxOf(1, (h * k).toInt())
+    }
+
+    private val latinWord = Regex("[A-Za-z][A-Za-z'’]*")
+    private val glue = setOf("i", "to", "the", "is", "are", "am", "my", "me", "a", "an", "at", "in", "of", "for", "and", "do", "does", "can", "go", "please", "where", "how", "what", "take", "this", "want", "need", "you", "it", "near", "from")
+
+    /** For text of unknown origin. SIM卡 is Chinese; an English sentence with a Chinese street name in it is still English. */
+    fun isChinese(s: String): Boolean {
+        val han = s.count { hasHan(it.toString()) }
+        if (han == 0) return false
+        val words = latinWord.findAll(s).map { it.value.lowercase() }.toList()
+        return words.size < 2 || words.none { it in glue } || han > words.size * 6
+    }
+
+    fun decodeDrafts(reply: String, kept: List<String>, chat: List<String> = emptyList()): Drafts {
+        fun bare(s: String) = s.filter { it.isLetterOrDigit() }
+        // The AI must not hand the other person's words back as the reader's own, like "I agree to transfer 5000".
+        val theirs = bare(chat.filter { it.startsWith("THEM: ") }.joinToString("") { it.drop(6) })
+        fun echo(zh: String) = bare(zh).let { it.length >= 6 && it in theirs }
+        fun fill(s: String) = kept.foldIndexed(s) { i, acc, v -> acc.replace("[#${i + 1}]", v) }.trim()
+        var said: String? = null; var warning: String? = null
+        val out = mutableListOf<Draft>()
+        for (row in reply.lines()) {
+            val p = row.trim().split('|', limit = 3)
+            val a = p.getOrNull(1)?.trim().orEmpty()
+            if (a.isEmpty()) continue
+            when (p[0].trim()) {
+                "S" -> said = p.drop(1).joinToString("|").trim()
+                "W" -> warning = p.drop(1).joinToString("|").trim()
+                // A blank left in the text must never be sent by accident.
+                "R" -> Draft(fill(a), fill(p.getOrElse(2) { "" })).takeIf { d -> whole(p[1], kept.size) && whole(p.getOrElse(2) { "" }, kept.size) && d.english.isNotEmpty() && hasHan(d.zh) && "[hidden]" !in d.zh && !echo(d.zh) && out.none { it.zh == d.zh } }?.let { out += it }
+            }
+        }
+        return Drafts(said, warning, out.take(3))
     }
 
     fun encodeBatch(texts: List<String>) = texts.mapIndexed { i, s -> "${i + 1}|${mask(s)}" }.joinToString("\n")

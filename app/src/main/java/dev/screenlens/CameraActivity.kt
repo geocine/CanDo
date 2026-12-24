@@ -38,7 +38,7 @@ class CameraActivity : ComponentActivity() {
         if (ok) camera.bindToLifecycle(this) else hint.text = "Camera access is off. You can still pick a photo."
     }
     private val pick = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) { wait(true); Lens.grab.execute { val b = Lens.decode(this, uri); runOnUiThread { if (b == null) failed("That picture could not be opened") else open(b) } } }
+        if (uri != null) { wait(true); Lens.grab.execute { val b = Lens.decode(this, uri); runOnUiThread { if (b == null) failed("That picture could not be opened") else open(b, picked = true) } } }
     }
 
     override fun onCreate(s: Bundle?) {
@@ -51,7 +51,7 @@ class CameraActivity : ComponentActivity() {
         hint = ui.text("Hold steady. Tilt to avoid shine on plastic menus.", 15f).apply { gravity = Gravity.CENTER; setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12)) }
         shutter = ui.button("Translate", Ui.ACCENT) { shoot() }.apply { textSize = 18f }
         lateinit var lamp: Button; lateinit var zoom: Button
-        lamp = ui.button("Light") { light = !light; camera.enableTorch(light); lamp.background = ui.box(if (light) Ui.ACCENT else Ui.RAISED, 12) }
+        lamp = ui.button("Light") { light = !light; camera.enableTorch(light); ui.paint(lamp, if (light) Ui.ACCENT else Ui.RAISED) }
         zoom = ui.button("3×") { near = !near; camera.setZoomRatio(if (near) 1f else 3f); zoom.text = if (near) "3×" else "1×" }.apply { contentDescription = "Zoom for wall menus" }
         fun side(b: View) = LinearLayout.LayoutParams(0, ui.dp(56), 1f).also { it.marginStart = ui.dp(4); it.marginEnd = ui.dp(4) }
         val small = LinearLayout(this).apply {
@@ -100,9 +100,9 @@ class CameraActivity : ComponentActivity() {
         return Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postScale(k, k); postRotate(turn.toFloat()) }, true)
     }
 
-    private fun open(b: Bitmap) {
+    private fun open(b: Bitmap, picked: Boolean = false) {
         if (isDestroyed) return
-        Lens.pending = Shot(b, "", emptyList(), photo = true)
+        Lens.pending = Shot(b, "", emptyList(), photo = true, picked = picked)
         startActivity(Intent(this, LensActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
     }

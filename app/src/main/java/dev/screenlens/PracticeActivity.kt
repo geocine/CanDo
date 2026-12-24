@@ -4,13 +4,15 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-/** A made-up Chinese food-ordering screen, for learning the bubble and for testing. */
+/** A made-up Chinese food-ordering screen, or a chat, for learning the bubble and for testing. */
 class PracticeActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -20,6 +22,8 @@ class PracticeActivity : Activity() {
         fun row(vararg t: String) = LinearLayout(this).apply {
             t.forEach { addView(label(it, 15f).apply { gravity = Gravity.CENTER; isClickable = true }, LinearLayout.LayoutParams(0, -2, 1f)) }
         }
+        chatting = intent.getBooleanExtra("chat", false)
+        if (chatting) { setContentView(chat(::dp, ::label)); return }
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(label("练习餐厅（人民广场店）", 21f))
@@ -44,4 +48,22 @@ class PracticeActivity : Activity() {
             })
         })
     }
+
+    override fun onDestroy() { if (isFinishing) chatting = false; super.onDestroy() }
+
+    private fun chat(dp: (Int) -> Int, label: (String, Float, Int) -> TextView) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        fitsSystemWindows = true
+        setBackgroundColor(Color.rgb(237, 237, 237))
+        addView(label("小林", 19f, Color.BLACK))
+        fun said(mine: Boolean, t: String) = addView(label(t, 17f, Color.BLACK).apply {
+            background = Ui(context).box(if (mine) Color.rgb(149, 236, 105) else Color.WHITE, 10); maxWidth = dp(280)
+        }, LinearLayout.LayoutParams(-2, -2).apply { gravity = if (mine) Gravity.END else Gravity.START; setMargins(dp(14), dp(8), dp(14), dp(8)) })
+        said(false, "你好！到上海了吗？"); said(true, "到了，谢谢！")
+        said(false, "太好了！明天晚上有空吗？我想请你吃火锅，就在人民广场附近，大概七点左右。"); said(false, "你能吃辣吗？")
+        addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
+        addView(EditText(context).apply { hint = "Message"; setTextColor(Color.BLACK); setHintTextColor(Color.GRAY); setBackgroundColor(Color.WHITE); setPadding(dp(14), dp(12), dp(14), dp(12)) }, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    companion object { var chatting = false }
 }

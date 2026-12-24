@@ -35,7 +35,7 @@ class App : Application() {
 }
 
 /** A frozen screen. Lives in memory only and is never written to disk. */
-class Shot(val bitmap: Bitmap, val app: String, val nodes: List<NodeBox>, val photo: Boolean = false) {
+class Shot(val bitmap: Bitmap, val app: String, val nodes: List<NodeBox>, val photo: Boolean = false, val picked: Boolean = false) {
     /** How much lines climb or fall across the photo. */
     @Volatile var tilt = 0f
 }
@@ -81,6 +81,13 @@ object Lens {
         Translation.getClient(TranslatorOptions.Builder()
             .setSourceLanguage(TranslateLanguage.CHINESE).setTargetLanguage(TranslateLanguage.ENGLISH).build())
     }
+    // The same download serves both directions.
+    private val toChinese by lazy {
+        Translation.getClient(TranslatorOptions.Builder()
+            .setSourceLanguage(TranslateLanguage.ENGLISH).setTargetLanguage(TranslateLanguage.CHINESE).build())
+    }
+    lateinit var phrases: List<Phrase>
+        private set
     @Volatile var modelReady = false
         private set
     private val memory = object : LinkedHashMap<String, String>(256, .75f, true) {
@@ -91,9 +98,23 @@ object Lens {
         store = Store(ctx); llm = Llm(store)
         glossary = ctx.assets.open("glossary.tsv").bufferedReader().readLines()
             .mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        phrases = ctx.assets.open("phrases.tsv").bufferedReader().readLines()
+            .mapNotNull { l -> l.split('\t').takeIf { it.size == 3 }?.let { Phrase(it[0], it[1], it[2]) } }
     }
 
     // ---- reading -------------------------------------------------------------------------------
+
+    /** Blocking; call on [work]. A scrolling screenshot is read in parts, or its text would be too small to recognise. */
+    fun readAll(shot: Shot): List<Line> {
+        val b = shot.bitmap
+        if (b.height < 3400) return read(shot)
+        val out = mutableListOf<Line>()
+        for (band in TextLogic.bands(b.height, 2000, 160)) out += read(shot, band).filter { n -> whole(n, band, b.height) && out.none { TextLogic.overlaps(it, n) } }
+        return TextLogic.readingOrder(out).mapIndexed { i, l -> l.copy(id = i + 1) }
+    }
+
+    /** Not cut by the edge of the part that was read. */
+    private fun whole(n: Line, band: IntRange, height: Int) = (n.top > band.first + 3 || band.first == 0) && (n.bottom < band.last - 3 || band.last >= height - 1)
 
     /** Blocking; call on [work]. With [band], reads only those pixel rows. */
     fun read(shot: Shot, band: IntRange? = null, zoom: Float = 1f): List<Line> {
@@ -119,15 +140,13 @@ object Lens {
         return TextLogic.merge(out, if (band == null) shot.nodes else shot.nodes.filter { (it.top + it.bottom) / 2 in band }, b.width, b.height) { drawn(b, it) }.onEach { it.background = sample(b, it) }
     }
 
-    /** A second, magnified look in three strips for small text the first one skipped. Returns everything, in reading order. */
+    /** A second, magnified look in strips for small text the first one skipped. Returns everything, in reading order. */
     fun readAgain(shot: Shot, first: List<Line>): List<Line> {
         val b = shot.bitmap; val all = first.toMutableList()
-        val step = b.height / 3; val lap = b.height / 40
-        for (i in 0..2) {
-            val band = maxOf(0, i * step - lap) until minOf(b.height, (i + 1) * step + lap)
+        for (band in TextLogic.bands(b.height, minOf(b.height / 3 + 1, 1200), minOf(b.height, 3600) / 40)) {
             runCatching { read(shot, band, 1.7f) }.getOrDefault(emptyList()).filter { n ->
                 TextLogic.hasHan(n.text) && !n.state.startsWith("icon") && all.none { TextLogic.overlaps(it, n) && !it.state.startsWith("icon") } &&
-                    (n.top > band.first + 3 || band.first == 0) && (n.bottom < band.last - 3 || band.last >= b.height - 1) // not cut by the strip
+                    whole(n, band, b.height)
             }.let { all += it }
         }
         return if (all.size == first.size) first else TextLogic.readingOrder(all).mapIndexed { i, l -> l.copy(id = i + 1) }
@@ -161,8 +180,8 @@ object Lens {
     fun decode(ctx: Context, uri: android.net.Uri): Bitmap? = runCatching {
         android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
             dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-            val big = maxOf(info.size.width, info.size.height)
-            if (big > 3200) dec.setTargetSampleSize((big + 3199) / 3200)
+            val (w, h) = TextLogic.fitPicture(info.size.width, info.size.height)
+            if (w != info.size.width) dec.setTargetSize(w, h)
         }
     }.getOrNull()
 
@@ -214,7 +233,7 @@ object Lens {
         val whole = onDevice(p)
         if (whole != null && !TextLogic.hasHan(whole.first)) return whole
         // The offline translator dropped a number or left Chinese in: go piece by piece and keep every number.
-        val parts = TextLogic.pieces(whole?.first ?: p)
+        val parts = TextLogic.pieces(whole?.first ?: TextLogic.countable(p))
         return parts.joinToString(" ") { x ->
             val t = x.trim()
             if (!TextLogic.hasHan(t)) t else (lookup(t) ?: onDevice(t)?.takeIf { !TextLogic.hasHan(it.first) })?.first ?: synchronized(pinyin) { pinyin.transliterate(t) }
@@ -225,13 +244,46 @@ object Lens {
 
     private fun onDevice(zh: String): Pair<String, Source>? {
         val en = synchronized(memory) { memory[zh] } ?: runCatching {
-            TextLogic.tidy(Tasks.await(translator.translate(zh), 5, TimeUnit.SECONDS))
-        }.getOrNull()?.takeIf { TextLogic.numbersKept(zh, it) && !TextLogic.convertsNumbers(zh) }?.also { synchronized(memory) { memory[zh] = it } }
+            TextLogic.tidy(Tasks.await(translator.translate(TextLogic.countable(zh)), 5, TimeUnit.SECONDS))
+        }.getOrNull()?.takeIf { TextLogic.numbersKept(TextLogic.countable(zh), it) && !TextLogic.convertsNumbers(zh) }?.also { synchronized(memory) { memory[zh] = it } }
         return en?.let { it to Source.DEVICE }
     }
 
+    private fun run(t: com.google.mlkit.nl.translate.Translator, s: String) = Tasks.await(t.translate(s), 10, TimeUnit.SECONDS).trim()
+
+    /** Speech, on the phone. True when it is a ready-made sentence. Blocking; call on [work]. */
+    fun interpret(text: String, fromEnglish: Boolean): Pair<String, Boolean> {
+        TextLogic.phrase(text, phrases)?.let { return (if (fromEnglish) it.zh else it.english) to true }
+        if (!fromEnglish) return (glossary[TextLogic.clean(text).trimEnd('。', '？', '！', '.', '?', '!')] ?: TextLogic.tidy(run(translator, TextLogic.countable(text)))) to false
+        return TextLogic.sentences(text).joinToString("") { s ->
+            val thing = TextLogic.pricedThing(s)
+            when {
+                TextLogic.phrase(s, phrases) != null -> TextLogic.phrase(s, phrases)!!.zh
+                thing != null -> run(toChinese, thing).trimEnd('。', '.', '？') + "多少钱？"
+                else -> framed(s) ?: run(toChinese, s)
+            }
+        } to false
+    }
+
+    private fun framed(s: String): String? {
+        val (zh, thing) = TextLogic.frame(s) ?: return null
+        TextLogic.phrase(s.replace(Regex("(?i)\\b(?:the )?(?:bathroom|restroom|comfort room|washroom|cr)\\b"), "the toilet"), phrases)?.let { return it.zh }
+        val x = run(toChinese, thing.replace(Regex("(?i)(?<!mobile )\\bphone\\b"), "mobile phone")).trim('。', '.', '？', '！', ' ')
+        return if (x.isEmpty() || !TextLogic.hasHan(x) || !TextLogic.sameFigures(thing, x)) null else zh.replace("{}", x)
+    }
+
+    /** Pasted text, sentence by sentence, keeping its lines. What is already in the wanted language stays. Blocking; call on [work]. */
+    fun passage(text: String, toChinese: Boolean, wanted: () -> Boolean = { true }): String = text.lines().joinToString("\n") { row ->
+        TextLogic.split(row).joinToString(if (toChinese) "" else " ") { s ->
+            if (!wanted()) "" else if (TextLogic.hasHan(s) == toChinese && TextLogic.isChinese(s) == toChinese || s.none { it.isLetter() }) s else interpret(s, toChinese).first
+        }
+    }
+
+    /** What our Chinese says when read back, so the traveller can catch a mistake. */
+    fun readBack(zh: String): String? = runCatching { TextLogic.tidy(run(translator, zh)) }.getOrNull()
+
     /** Sends only the lines the free tiers could not settle, once each. Blocking; call on [net]. */
-    fun improve(lines: List<Line>, app: String): Reply? {
+    fun improve(lines: List<Line>, app: String, keep: Boolean = true): Reply? {
         val todo = lines.filter { TextLogic.hasHan(it.text) && (it.source == Source.DEVICE || it.source == Source.NONE) }
         val texts = todo.map { it.text }.distinct().take(80)
         if (texts.isEmpty()) return null
@@ -240,7 +292,7 @@ object Lens {
             val zh = texts[i]
             if (!TextLogic.numbersKept(zh, en)) continue
             todo.filter { it.text == zh }.forEach { it.english = en; it.source = Source.AI }
-            if (app in CHATS || !TextLogic.mayPersist(zh)) continue
+            if (!keep || app in CHATS || !TextLogic.mayPersist(zh)) continue
             val t = TextLogic.template(zh)
             val reusable = TextLogic.templatize(t.numbers, zh, en)
             if (reusable != null) store.cache(t.key, reusable) else store.cache(zh, en)
@@ -250,7 +302,10 @@ object Lens {
 
     /** What people write to each other is never kept. */
     private val CHATS = setOf("com.tencent.mm", "com.tencent.mobileqq", "com.tencent.wework", "com.alibaba.android.rimet",
-        "com.whatsapp", "org.telegram.messenger", "com.google.android.apps.messaging", "com.samsung.android.messaging")
+        "com.whatsapp", "org.telegram.messenger", "com.google.android.apps.messaging", "com.samsung.android.messaging",
+        "com.whatsapp.w4b", "jp.naver.line.android", "com.facebook.orca", "org.thoughtcrime.securesms", "com.discord", "com.kakao.talk", "com.viber.voip", "com.ss.android.lark")
+
+    fun isChat(app: String) = app in CHATS
 
     fun isModelReady(): Boolean {
         if (!modelReady) modelReady = runCatching {

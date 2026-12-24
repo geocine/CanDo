@@ -2,10 +2,13 @@
     <string name="app_name">CanDo</string>
     <color name="icon_back">#0B6E63</color>
     <string name="camera">Translate a menu</string>
+    <string name="paste">Text and screenshots</string>
+    <string name="talk">Talk</string>
+    <string name="phrases">Phrases and emergency</string>
     <string name="service_description">Reads the screen when you tap the bubble, translates it on the phone, and points to what to tap. It never taps or types in other apps.</string>
     <style name="Lens" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:statusBarColor">#0E1215</item>
-        <item name="android:navigationBarColor">#0E1215</item>
+        <item name="android:statusBarColor">#0A0B0E</item>
+        <item name="android:navigationBarColor">#0A0B0E</item>
     </style>
     <style name="Lens.Frozen" parent="android:Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>

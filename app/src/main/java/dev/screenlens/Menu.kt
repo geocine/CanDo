@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -28,19 +29,80 @@ object Order {
 
 /** Reads Chinese aloud with the phone's own voice. */
 class Speaker(private val ctx: Context) {
-    private var tts: TextToSpeech? = null
-    fun say(zh: String) {
-        val t = tts
-        if (t != null) { speak(t, zh); return }
-        tts = TextToSpeech(ctx.applicationContext) { ok -> tts?.let { if (ok == TextToSpeech.SUCCESS) speak(it, zh) else missing() } }
+    private class Engine(val name: String?) { var tts: TextToSpeech? = null; var ready = false }
+
+    /** The phone's own choice, then Google's: Samsung's may lack a language that Google's has offline. */
+    private fun engines() = listOf(Engine(null), Engine("com.google.android.tts"))
+    // One set per language and never shared: an engine that has just spoken English went on to read Chinese with the English voice.
+    private val chineseVoices = engines(); private val englishVoices = engines()
+    private val all = chineseVoices + englishVoices
+    private var turn = 0 // only the newest sentence may be spoken or start what comes after it
+
+    /** [chinese] is the language of [what] itself, not of whoever listens. [then] runs once it has been said, unless something else was said or [hush] was called. Main thread only. */
+    fun say(what: String, chinese: Boolean, then: (() -> Unit)? = null) {
+        if (what.isBlank()) return
+        val id = ++turn
+        all.forEach { if (it.ready) it.tts?.stop() }
+        attempt(0, id, what, chinese, then)
     }
-    private fun speak(t: TextToSpeech, zh: String) {
-        if (t.setLanguage(Locale.SIMPLIFIED_CHINESE) < TextToSpeech.LANG_AVAILABLE) { missing(); return }
-        t.setSpeechRate(.85f)
-        t.speak(zh, TextToSpeech.QUEUE_FLUSH, null, "zh")
+
+    private fun attempt(i: Int, id: Int, what: String, chinese: Boolean, then: (() -> Unit)?) {
+        if (id != turn) return
+        val e = (if (chinese) chineseVoices else englishVoices).getOrNull(i)
+        if (e == null) {
+            Toast.makeText(ctx, "No offline ${if (chinese) "Chinese" else "English"} voice. Add one in Android settings, Text-to-speech.", Toast.LENGTH_LONG).show()
+            return
+        }
+        fun go() { if (id == turn && !speak(e, what, chinese, id, then) { if (id == turn) attempt(i + 1, id, what, chinese, then) }) attempt(i + 1, id, what, chinese, then) }
+        if (e.ready) { go(); return }
+        e.tts?.shutdown()
+        e.tts = TextToSpeech(ctx.applicationContext, { ok ->
+            Lens.main.post { if (id == turn) { e.ready = ok == TextToSpeech.SUCCESS; if (e.ready) go() else attempt(i + 1, id, what, chinese, then) } }
+        }, e.name)
     }
-    private fun missing() = Toast.makeText(ctx, "No Chinese voice on this phone. Add one in Settings, Text-to-speech.", Toast.LENGTH_LONG).show()
-    fun close() { tts?.shutdown(); tts = null }
+
+    /** False when this engine has no offline voice for the language, whatever the accent. */
+    private fun speak(e: Engine, what: String, chinese: Boolean, id: Int, then: (() -> Unit)?, failed: () -> Unit): Boolean {
+        val t = e.tts ?: return false
+        val accents = if (chinese) listOf(Locale.SIMPLIFIED_CHINESE) else listOf(Locale.US, Locale.UK, Locale("en", "AU"), Locale("en", "IN"))
+        if (accents.none { offline(t, it) }) return false
+        // The wrong voice reading Chinese is worse than silence.
+        val voice = t.voice?.locale?.let { runCatching { it.isO3Language }.getOrDefault(it.language) }
+        android.util.Log.i("CanDo", "voice ${t.voice?.name} $voice for ${if (chinese) "Chinese" else "English"}") // never what is said
+        if (voice != null && voice !in (if (chinese) setOf("zho", "chi", "cmn", "zh") else setOf("eng", "en"))) return false
+        if (ctx.getSystemService(android.media.AudioManager::class.java).getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0)
+            Toast.makeText(ctx, "The phone is muted. Press volume up, or show the text.", Toast.LENGTH_LONG).show()
+        t.setSpeechRate(if (chinese) .85f else 1f)
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(said: String?) = Unit
+            override fun onDone(said: String?) { Lens.main.post { if (id == turn && said == "$id") then?.invoke() } }
+            @Deprecated("Deprecated in Java") override fun onError(said: String?) { Lens.main.post { if (said == "$id") failed() } }
+        })
+        if (t.speak(what, TextToSpeech.QUEUE_FLUSH, null, "$id") == TextToSpeech.SUCCESS) return true
+        e.ready = false
+        return false
+    }
+
+    /** A voice that needs the internet would send the words away, and be silent on a plane. */
+    private fun offline(t: TextToSpeech, lang: Locale): Boolean {
+        if (t.setLanguage(lang) < TextToSpeech.LANG_AVAILABLE) return false
+        val now = t.voice ?: return true
+        if (!now.isNetworkConnectionRequired) return true
+        val own = runCatching { t.voices }.getOrNull()?.firstOrNull {
+            !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features && it.locale.language == now.locale.language && it.locale.country == now.locale.country
+        }
+        return own != null && t.setVoice(own) == TextToSpeech.SUCCESS
+    }
+
+    fun hush() { turn++; all.forEach { it.tts?.stop() } }
+    fun close() { turn++; all.forEach { it.tts?.shutdown(); it.tts = null; it.ready = false } }
+}
+
+/** Keeps the screen on while a page is in use, but not when it is forgotten. */
+class Awake(private val on: Activity) {
+    private val sleep = Runnable { on.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); on.window.attributes = on.window.attributes.apply { screenBrightness = -1f } }
+    fun touch() { on.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); Lens.main.removeCallbacks(sleep); Lens.main.postDelayed(sleep, 3 * 60_000L) }
+    fun close() = Lens.main.removeCallbacks(sleep)
 }
 
 /** The photo or screen as a readable list. With prices it becomes a menu you can order from. */
@@ -68,7 +130,7 @@ class ListActivity : Activity() {
                 val names = listOf("All", "★ Marked on menu", "Not spicy")
                 val chips = LinearLayout(context()).apply { gravity = Gravity.CENTER_VERTICAL }
                 val made = names.mapIndexed { i, n -> button(n) { filter = i; show() }.also { chips.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) }) } }
-                paint = { made.forEachIndexed { i, b -> b.background = box(if (i == filter) Ui.ACCENT else Ui.RAISED, 12) } }
+                paint = { made.forEachIndexed { i, b -> paint(b, if (i == filter) Ui.ACCENT else Ui.RAISED) } }
                 top.put(HorizontalScrollView(context()).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, 12)
             }
             top.put(rows, 16)
@@ -114,7 +176,7 @@ class ListActivity : Activity() {
                 d.mark?.let { put(text("★ $it", 14f, Ui.WARN, true), 6) }
                 val more = listOfNotNull(d.about, d.spicy?.let { listOf("Not spicy", "Mild", "Spicy", "Very spicy").getOrNull(it) }).joinToString(" · ")
                 if (more.isNotEmpty()) put(text(more, 15f), 6)
-                setOnClickListener { speaker.say(d.zh) }
+                setOnClickListener { speaker.say(d.zh, true) }
                 contentDescription = listOfNotNull(d.english, d.zh, d.price, d.mark, more).joinToString(", ")
                 if (menu && (d.price != null || d.about != null)) {
                     val n = Order.picked[d.zh] ?: 0
@@ -172,7 +234,7 @@ class OrderActivity : Activity() {
             big = TextView(this@OrderActivity).apply { textSize = 30f; setTextColor(Color.BLACK); setLineSpacing(0f, 1.25f); background = box(Color.WHITE, 20); setPadding(dp(20), dp(20), dp(20), dp(20)) }
             val page = column().apply { setPadding(dp(16), dp(16), dp(16), dp(32)) }
             page.put(big)
-            page.put(button("Say it in Chinese", Ui.ACCENT) { speaker.say(big.text.toString()) }, 16)
+            page.put(button("Say it in Chinese", Ui.ACCENT) { speaker.say(big.text.toString(), true) }, 16)
             page.put(card(), 16).apply {
                 put(text("Add to the card", 18f, bold = true))
                 for ((en, zh) in WISHES) put(CheckBox(context), 4).apply {

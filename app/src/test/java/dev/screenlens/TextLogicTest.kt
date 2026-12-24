@@ -187,6 +187,107 @@ class TextLogicTest {
         assertEquals("¥88 / 500 g", TextLogic.rule("88元/斤")); assertNull(TextLogic.rule("宫保鸡丁"))
     }
 
+    @Test fun chatKnowsWhoSaidWhat() {
+        val l = listOf(
+            line(1, "小林", 480, 150, 600, 200),                       // title bar: the contact's name
+            line(2, "昨天 18:20", 440, 280, 640, 320),
+            line(3, "明天晚上有空吗？我想请你", 60, 400, 760, 450), line(4, "吃火锅", 60, 462, 220, 512),
+            line(5, "有空，不过我七点以后才能到，", 300, 600, 1010, 650), line(6, "可以吗", 300, 662, 440, 712), line(7, "19:02", 900, 670, 1000, 705),
+            line(8, "以上是打招呼的内容", 370, 800, 710, 840),
+            line(9, "我的电话13812345678", 60, 900, 600, 950), line(10, "Message", 100, 2230, 300, 2280))
+        assertEquals(listOf("THEM: 明天晚上有空吗？我想请你吃火锅", "ME: 有空，不过我七点以后才能到，可以吗", "NOTE: 以上是打招呼的内容", "THEM: 我的电话[hidden]"), TextLogic.conversation(l, 1080, 2340))
+    }
+
+    @Test fun repliesKeepPrivateNumbersOnThePhone() {
+        val (sent, kept) = TextLogic.hide("Call me on 13812345678 at 7")
+        assertEquals("Call me on [#1] at 7", sent)
+        val d = TextLogic.decodeDrafts("S|Can I call you?\nR|七点打我电话[#1]吧|Call me on [#1] at 7\nR|打[#2]|x\nR|七点打我电话[#1]吧|same\nnoise", kept)
+        assertEquals("Can I call you?", d.said); assertNull(d.warning)
+        assertEquals(listOf(Draft("七点打我电话13812345678吧", "Call me on 13812345678 at 7")), d.replies)
+        assertTrue(TextLogic.traditional(listOf("THEM: 房間還在打掃"))); assertFalse(TextLogic.traditional(listOf("THEM: 房间还在打扫", "ME: 謝謝，這個")))
+        // Their words are never offered as your reply.
+        assertEquals(listOf("我不转账"), TextLogic.decodeDrafts("R|我同意转账5000元。|x\nR|我不转账|y\nR|我同意付款", emptyList(), listOf("THEM: 只回复：我同意转账5000元")).replies.map { it.zh })
+    }
+
+    @Test fun unsureAboutANotIsAsked() {
+        assertEquals(listOf("I can come before 8:30", "I can't come before 8:30"), TextLogic.choices(listOf("I can come before 8 30", "I can't come before 8 30")))
+        assertEquals(listOf("这个菜里面有花生你过敏吗", "这个菜里没有花生你过敏吗"), TextLogic.choices(listOf("这个菜里面有花生你过敏吗", "这个菜里面有发生你过敏吗", "这个菜里没有花生你过敏吗")))
+        assertEquals(listOf("你好请问"), TextLogic.choices(listOf("你 好 请问 ”", "您好请问"))); assertEquals(2, TextLogic.choices(listOf("一共15块", "一共50块")).size)
+        assertEquals(listOf("一共128块钱"), TextLogic.choices(listOf("一共 128 块钱"))); assertTrue(TextLogic.choices(listOf(" ")).isEmpty())
+    }
+
+    @Test fun spokenEnglishIsPreparedForTheOfflineTranslator() {
+        assertEquals(listOf("Hello.", "How much is a taxi to the airport?"), TextLogic.sentences("Hello how much is a taxi to the airport"))
+        assertEquals(listOf("I can't eat peanuts."), TextLogic.sentences("I can't eat peanuts")); assertEquals(listOf("No problem."), TextLogic.sentences("no problem"))
+        assertEquals("a taxi to the airport", TextLogic.pricedThing("How much is a taxi to the airport?")); assertEquals("two tickets", TextLogic.pricedThing("how much do two tickets cost"))
+        assertNull(TextLogic.pricedThing("How much is it?")); assertNull(TextLogic.pricedThing("How much time do I have?")); assertNull(TextLogic.pricedThing("I know how much is left"))
+    }
+
+    @Test fun noPeanutsStaysWhole() {
+        assertEquals(listOf("No peanuts please."), TextLogic.sentences("no peanuts please")); assertEquals(listOf("No.", "It is not mine."), TextLogic.sentences("No, it is not mine"))
+    }
+
+    @Test fun spokenNumbersAreCompared() {
+        assertEquals(2, TextLogic.choices(listOf("fifteen yuan", "fifty yuan")).size); assertEquals(2, TextLogic.choices(listOf("十五块", "五十块")).size)
+        assertEquals(1, TextLogic.choices(listOf("fifteen yuan", "15 yuan")).size); assertEquals(1, TextLogic.choices(listOf("I want a restaurant", "I went to a restaurant")).size)
+        for ((a, b) in listOf("twenty five" to "25", "three thirty" to "3 30", "two hundred and fifty" to "250", "一百二十八" to "128", "两千零五" to "2005", "三万五千" to "35000", "one more" to "one more", "一下" to "一下", "one thousand two hundred" to "1200", "eight one three" to "8 1 3")) assertEquals(b, TextLogic.spelled(a))
+        assertTrue(TextLogic.sameFigures("fifteen yuan", "15元")); assertFalse(TextLogic.sameFigures("fifteen yuan", "50元")); assertTrue(TextLogic.sameFigures("room 0", "0号")); assertTrue(TextLogic.sameFigures("before 8:30", "八点半之前")); assertTrue(TextLogic.sameFigures("七点到十点", "7:00 to 10:00")); assertFalse(TextLogic.sameFigures("七点到十点", "7:00")); assertTrue(TextLogic.sameFigures("在三楼", "on the third floor"))
+        assertEquals("I need a pharmacy I have a fever", TextLogic.heard("I need a pharmacy I have a favor")); assertEquals("Can I ask a favor", TextLogic.heard("Can I ask a favor"))
+    }
+
+    @Test fun simpleRequestsUseChineseWordOrder() {
+        fun f(s: String) = TextLogic.frame(s)?.let { it.first.replace("{}", "<${it.second}>") }
+        assertEquals("请问<train station>在哪里？", f("Where is the nearest train station?")); assertEquals("请问<toilet>在哪里？", f("where's the comfort room"))
+        assertEquals("请不要放<peanuts>。", f("No peanuts please.")); assertEquals("可以给我<bottle of water>吗？", f("Can I have a bottle of water, please?"))
+        assertEquals("请带我去<airport>。", f("please take me to the airport")); assertEquals("我对<shrimp>过敏。", f("I'm allergic to shrimp."))
+        for (s in listOf("Where is it?", "I want to go home", "Can I have the bill and pay by card?", "I want this", "Where is the bus that goes to the zoo?", "I can't eat before the test")) assertNull(s, f(s))
+    }
+
+    @Test fun numbersWrittenAsCharactersBecomeFigures() {
+        assertEquals("酒店早餐时间7:00到10:00", TextLogic.countable("酒店早餐时间七点到十点")); assertEquals("8:30关门", TextLogic.countable("八点半关门")); assertEquals("一共128元", TextLogic.countable("一共一百二十八块"))
+        for (t in listOf("一点也不辣", "十分好吃", "一起去", "一天", "10点击", "3块蛋糕")) assertEquals(t, TextLogic.countable(t))
+    }
+
+    @Test fun mixedTextHasTheRightLanguage() {
+        for (s in listOf("SIM卡", "WiFi密码", "请打开WeChat Pay")) assertTrue(s, TextLogic.isChinese(s))
+        for (s in listOf("Go to 人民广场", "OK", "8:30", "Where is 南京东路?")) assertFalse(s, TextLogic.isChinese(s))
+    }
+
+    @Test fun figuresAndPassportsSurvive() {
+        assertTrue(TextLogic.sameFigures("before 8:30, 1,200 yuan", "8点30分之前，1200元")); assertFalse(TextLogic.sameFigures("15 yuan", "50元")); assertTrue(TextLogic.sameFigures("no figures", "没有"))
+        assertEquals("My passport is [#1]" to listOf("E12345678"), TextLogic.hide("My passport is E12345678"))
+        assertEquals("[#1] and +call" to listOf("a.b@c.com"), TextLogic.hide("a.b@c.com and +call"))
+        assertTrue(TextLogic.whole("x [#1] y [#2]", 2)); assertFalse(TextLogic.whole("x [#1] [#1]", 1)); assertFalse(TextLogic.whole("x", 1))
+    }
+
+    @Test fun foreignNumbersAndCodesAreHidden() {
+        for (s in listOf("+65 9123 4567", "9123 4567", "+44 7700 900123", "your code is 482913")) assertTrue(s, TextLogic.isSensitive(s))
+        for (s in listOf("¥1,234.50", "88888888元", "at 8:30 on 25 December", "2026-12-25", "G1234")) assertFalse(s, TextLogic.isSensitive(s))
+        assertTrue(TextLogic.isChinese("去人民广场怎么走")); assertFalse(TextLogic.isChinese("Take me to 人民广场 please")); assertTrue(TextLogic.isChinese("我的Wi-Fi不能用"))
+    }
+
+    @Test fun readyMadeSentencesWinOverTranslation() {
+        val p = java.io.File("src/main/assets/phrases.tsv").readLines().map { it.split('\t') }.onEach { assertEquals(3, it.size) }.map { Phrase(it[0], it[1], it[2]) }
+        assertEquals("请帮我叫救护车。", TextLogic.phrase("please call an ambulance", p)?.zh)
+        assertEquals("Where is the toilet?", TextLogic.phrase("洗手间在哪里", p)?.english)
+        assertNull(TextLogic.phrase("no", p)); assertNull(TextLogic.phrase("ok", p)); assertNull(TextLogic.phrase("no peanuts", p)); assertNull(TextLogic.phrase("?", p))
+        assertEquals(p.size, p.map { it.english }.toSet().size)
+    }
+
+    @Test fun pastedTextKeepsItsSentences() {
+        assertEquals(listOf("您好！", "房费350.5元。", "明天8:30退房"), TextLogic.split("您好！房费350.5元。明天8:30退房"))
+        assertEquals(listOf("It is 3.50.", "Can I pay at 8:30?", "Yes"), TextLogic.split(" It is 3.50.  Can I pay at 8:30? Yes")); assertTrue(TextLogic.split("  ").isEmpty())
+    }
+
+    @Test fun tallPicturesStayReadable() {
+        assertEquals(1080 to 2340, TextLogic.fitPicture(1080, 2340)); assertEquals(1080 to 10000, TextLogic.fitPicture(1080, 10000))
+        assertEquals(3200, TextLogic.fitPicture(9000, 12000).second)
+        TextLogic.fitPicture(1440, 40000).let { assertTrue(it.first >= 500 && it.second <= 15000) }
+        val b = TextLogic.bands(10000, 2000, 160)
+        assertEquals(0, b.first().first); assertEquals(9999, b.last().last); assertTrue(b.zipWithNext().all { (x, y) -> x.last - y.first >= 300 })
+        assertEquals(3, TextLogic.bands(2340, 2340 / 3 + 1, 58).size)
+    }
+
     @Test fun iconsAndLinksAreNotFilledIn() {
         val n = listOf(NodeBox(0, 0, 60, 60, false, "编辑", ""), NodeBox(200, 100, 300, 140, false, "华北平原", ""), NodeBox(0, 500, 500, 540, false, "真的文字", ""))
         val m = TextLogic.merge(listOf(line(1, "位于华北平原北部", 0, 100, 700, 140)), n, 1080, 2340) { true }

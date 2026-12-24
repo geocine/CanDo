@@ -27,6 +27,9 @@ class MainActivity : Activity() {
     private lateinit var battery: TextView
     private lateinit var model: TextView
     private lateinit var net: TextView
+    private lateinit var speech: TextView
+    private lateinit var hear: Button
+    private val ears by lazy { Ears(this) }
     private lateinit var used: TextView
     private lateinit var turnOn: Button
     private lateinit var turnOff: Button
@@ -44,9 +47,23 @@ class MainActivity : Activity() {
             page.put(text("Read and use Chinese apps in English", 15f, Ui.MUTED), 4)
 
             page.put(card(), 20).apply {
+                put(text("Talk to people", 18f, bold = true))
+                put(text("Speak English, they hear Chinese, and back again. Works without internet.", 15f, Ui.MUTED), 6)
+                put(button("Start talking", Ui.ACCENT) { startActivity(Intent(context, TalkActivity::class.java)) }, 16)
+                put(button("Phrases and emergency") { startActivity(Intent(context, PhrasesActivity::class.java)) })
+            }
+
+            page.put(card(), 16).apply {
                 put(text("Menus and signs", 18f, bold = true))
                 put(text("Take a photo to translate it, see what a restaurant marks as its best dishes, and make an order card in Chinese.", 15f, Ui.MUTED), 6)
                 put(button("Open the camera", Ui.ACCENT) { startActivity(Intent(context, CameraActivity::class.java)) }, 16)
+            }
+
+            page.put(card(), 16).apply {
+                put(text("Text and screenshots", 18f, bold = true))
+                put(text("Translate a saved screenshot, or paste any text. You can also share either one to CanDo from another app.", 15f, Ui.MUTED), 6)
+                put(button("Choose a screenshot", Ui.ACCENT) { startActivity(Intent(context, PasteActivity::class.java).putExtra("pick", true)) }, 16)
+                put(button("Paste text") { startActivity(Intent(context, PasteActivity::class.java)) })
             }
 
             page.put(card(), 16).apply {
@@ -71,6 +88,14 @@ class MainActivity : Activity() {
                 download = put(button("Download Chinese (about 30 MB)", Ui.ACCENT) {
                     status(model, null, "Downloading…")
                     Lens.downloadModel { e -> if (e == null) refresh() else status(model, false, e) }
+                }, 16)
+            }
+
+            page.put(card(), 16).apply {
+                put(text("Offline speech", 18f, bold = true))
+                speech = put(text(""), 8)
+                hear = put(button("Download Chinese speech", Ui.ACCENT) {
+                    ears.download(Ears.CHINESE) { p -> if (isDestroyed) Unit else if (p.isEmpty()) refresh() else status(speech, null, p) }
                 }, 16)
             }
 
@@ -122,14 +147,16 @@ class MainActivity : Activity() {
 
             page.put(card(), 16).apply {
                 put(text("How to use it", 18f, bold = true))
-                put(text("Tap the bubble to translate the screen.\nHold it for live labels. Hold again to stop.\nTap any label to read it, or hold and drag it out of the way.\nPress Circle to ask about a part of the screen. Pinch to zoom."), 8)
+                put(text("Tap the bubble to translate the screen.\nHold it for live labels. Hold again to stop.\nTap any label to read it, or hold and drag it out of the way.\nPress Circle to ask about a part of the screen. Pinch to zoom.\nIn a chat, tap the bubble, then Reply."), 8)
                 put(button("Open a practice screen") { startActivity(Intent(context, PracticeActivity::class.java)) }, 16)
+                put(button("Open a practice chat") { startActivity(Intent(context, PracticeActivity::class.java).putExtra("chat", true)) })
                 lateinit var clear: Button
                 clear = put(button("Clear saved translations") { st.clearCache(); clear.text = "Saved translations cleared" })
             }
         }
     }
 
+    override fun onStop() { super.onStop(); ears.close() }
     override fun onResume() { super.onResume(); refresh() }
 
     private fun refresh() {
@@ -139,6 +166,13 @@ class MainActivity : Activity() {
         status(battery, free, if (free) "Allowed to keep running" else "Android may stop it to save battery")
         show(turnOn, !on); show(greyedOut, !on); show(turnOff, on); show(keepRunning, !free)
         used.text = "%,d of %,d tokens used today".format(Lens.store.tokensToday, Lens.store.dailyCap)
+        if (!ears.possible) { status(speech, false, "This phone cannot recognise speech offline. Typing works."); show(hear, false) }
+        else ears.installed { have ->
+            if (isDestroyed) return@installed
+            val ok = have != null && Ears.CHINESE in have
+            status(speech, if (have == null) null else ok, if (ok) "Chinese and English installed. Works in airplane mode." else if (have == null) "Android does not say which languages are installed." else "Chinese not installed. Do this before you fly.")
+            show(hear, !ok)
+        }
         Lens.work.execute {
             val ok = Lens.isModelReady()
             runOnUiThread {

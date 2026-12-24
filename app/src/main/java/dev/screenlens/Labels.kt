@@ -47,7 +47,7 @@ class Labels(private val density: Float) {
             placed += l to r
             fill.color = l.background
             c.drawRoundRect(r, 3 * density, 3 * density, fill)
-            text.color = if (Color.luminance(l.background) > .4f) Color.rgb(16, 24, 32) else Color.WHITE
+            text.color = if (Color.luminance(l.background) > .2f) Color.rgb(16, 24, 32) else Color.WHITE
             c.drawText(shown, x + (w - text.measureText(shown)) / 2, r.centerY() - (text.ascent() + text.descent()) / 2, text)
         }
     }

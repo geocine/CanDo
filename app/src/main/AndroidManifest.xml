@@ -1,9 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
     <application
         android:name=".App"
         android:allowBackup="false"
@@ -37,6 +42,24 @@
         <activity android:name=".PracticeActivity" />
         <activity android:name=".ListActivity" />
         <activity android:name=".OrderActivity" />
+        <activity android:name=".TalkActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" android:windowSoftInputMode="stateHidden|adjustResize" />
+        <activity android:name=".PhrasesActivity" android:exported="true" android:windowSoftInputMode="stateHidden|adjustResize" />
+        <activity android:name=".PasteActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" android:windowSoftInputMode="stateHidden|adjustResize">
+            <intent-filter android:label="Translate with CanDo">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- Shown in the menu that appears when text is selected in another app. -->
+            <intent-filter android:label="Translate with CanDo">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".Big" />
+        <activity android:name=".ReplyActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:excludeFromRecents="true" android:taskAffinity="dev.screenlens.lens" android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity android:name=".CameraActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
         <service
             android:name=".LensService"

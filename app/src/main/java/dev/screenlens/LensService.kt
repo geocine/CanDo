@@ -351,7 +351,7 @@ class LensService : AccessibilityService() {
 
     private fun addBubble() {
         val d = resources.displayMetrics
-        val size = (46 * d.density).toInt()
+        val size = (50 * d.density).toInt()
         val p = params(size, size, 0).apply { x = d.widthPixels - size - 8; y = d.heightPixels / 3 }
         bubble = Bubble(p).also { wm.addView(it, p) }
     }
@@ -362,6 +362,7 @@ class LensService : AccessibilityService() {
     private inner class Bubble(val p: LayoutParams) : View(this) {
         var active = false
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val panda = getDrawable(R.drawable.icon_front)!!
         private var downX = 0f; private var downY = 0f; private var startX = 0; private var startY = 0
         private var dragging = false; private var held = false
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -377,13 +378,19 @@ class LensService : AccessibilityService() {
         override fun onDraw(c: Canvas) {
             val r = width / 2f
             paint.style = Paint.Style.FILL
-            paint.color = if (active) Color.rgb(196, 78, 20) else Color.argb(225, 11, 110, 99)
+            paint.color = Color.rgb(11, 110, 99)
+            c.drawCircle(r, r, r * .94f, paint)
+            // The launcher icon's own art; its margin falls outside the circle, as it does on the home screen.
+            val out = (width * .27f).toInt()
+            panda.setBounds(-out, -out, width + out, height + out); panda.draw(c)
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = r * if (active) .16f else .07f
+            paint.color = if (active) Ui.CORAL else Ui.INK
             c.drawCircle(r, r, r * .92f, paint)
-            paint.color = Color.WHITE
-            paint.textAlign = Paint.Align.CENTER
-            paint.isFakeBoldText = true
-            paint.textSize = r * if (active) .62f else .85f
-            c.drawText(if (active) "LIVE" else "译", r, r - (paint.ascent() + paint.descent()) / 2, paint)
+            if (!active) return
+            paint.style = Paint.Style.FILL
+            c.drawRoundRect(r * .38f, r * 1.42f, r * 1.62f, r * 1.98f, r * .28f, r * .28f, paint)
+            paint.color = Ui.DARK; paint.textAlign = Paint.Align.CENTER; paint.isFakeBoldText = true; paint.textSize = r * .44f
+            c.drawText("LIVE", r, r * 1.7f - (paint.ascent() + paint.descent()) / 2, paint)
         }
 
         @SuppressLint("ClickableViewAccessibility")

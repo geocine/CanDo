@@ -1,0 +1,117 @@
+package dev.screenlens
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.speech.ModelDownloadListener
+import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+
+/** Speech to text on the phone. It only ever uses Android's on-device recogniser, so no sound leaves the phone. Main thread only. */
+class Ears(private val on: Activity) {
+    private var ear: SpeechRecognizer? = null
+    private var turn = 0
+    var listening = false; private set
+
+    val possible get() = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(on)
+
+    private fun open(): SpeechRecognizer? {
+        if (Build.VERSION.SDK_INT < 31 || !possible) return null
+        return ear ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(on).also { ear = it }
+    }
+
+    private fun intent(lang: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+        .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        .apply { if (Build.VERSION.SDK_INT >= 33 && lang != CHINESE) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, TRAVEL) }
+
+    /** Which of [CHINESE] and [english] can be heard offline now. Null when this phone cannot say. */
+    fun installed(done: (List<String>?) -> Unit) {
+        val e = open()
+        if (Build.VERSION.SDK_INT < 33 || e == null) { done(null); return }
+        e.checkRecognitionSupport(intent(CHINESE), on.mainExecutor, object : RecognitionSupportCallback {
+            override fun onSupportResult(s: RecognitionSupport) {
+                val have = s.installedOnDeviceLanguages
+                english = listOf("en-US", "en-GB").firstOrNull { it in have } ?: have.firstOrNull { it.startsWith("en") } ?: "en-US"
+                done(have)
+            }
+            override fun onError(error: Int) = done(null)
+        })
+    }
+
+    /** Needs the internet and Google, so before the trip. */
+    fun download(lang: String, progress: (String) -> Unit) {
+        val e = open()
+        if (Build.VERSION.SDK_INT < 33 || e == null) { progress("Add Chinese in Android settings, under on-device speech recognition."); return }
+        if (Build.VERSION.SDK_INT < 34) { e.triggerModelDownload(intent(lang)); progress("Android is downloading it. Come back in a few minutes."); return }
+        e.triggerModelDownload(intent(lang), on.mainExecutor, object : ModelDownloadListener {
+            override fun onProgress(percent: Int) = progress("Downloading… $percent%")
+            override fun onSuccess() = progress("")
+            override fun onScheduled() = progress("Android will download it when it can. Keep Wi-Fi on and check here again.")
+            override fun onError(error: Int) = progress("The download failed (error $error). Check the internet and try again.")
+        })
+    }
+
+    /** [done] gets the text, or nothing and why not. Two texts mean it is unsure about a "not" or a number: ask which. */
+    fun listen(lang: String, partial: (String) -> Unit, done: (List<String>, String) -> Unit) {
+        if (on.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            on.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
+            done(emptyList(), "Allow the microphone, then press again."); return
+        }
+        val e = open() ?: run { done(emptyList(), "This phone cannot recognise speech offline. Type instead."); return }
+        val id = ++turn
+        listening = true
+        var heard = emptyList<String>()
+        fun end(why: String, whole: Boolean = false) {
+            listening = false
+            val t = TextLogic.choices(heard)
+            // Cut off before the end: the missing part could be the "not".
+            done(t, if (t.isEmpty()) why else if (whole) "" else CUT)
+        }
+        e.setRecognitionListener(object : RecognitionListener {
+            // On the S22+ the last result is empty and the text is only in the partial ones, so keep the latest that says something.
+            private fun keep(b: Bundle?) { b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.let { heard = it } }
+            override fun onPartialResults(b: Bundle?) { if (id == turn && listening) { keep(b); heard.firstOrNull()?.let { partial(TextLogic.heard(it)) } } }
+            override fun onResults(b: Bundle?) { if (id == turn && listening) { keep(b); end(QUIET, true) } }
+            override fun onError(error: Int) { if (id != turn || !listening) return; when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> end(QUIET)
+                12, 13 -> end(if (lang == CHINESE) "Chinese speech is not on this phone yet. Download it first." else "English speech is not on this phone yet.")
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> end("Allow the microphone in Android settings.")
+                else -> { ear?.destroy(); ear = null; end("Listening stopped (error $error). Press again.") }
+            } }
+            override fun onReadyForSpeech(p: Bundle?) = Unit
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(v: Float) = Unit
+            override fun onBufferReceived(b: ByteArray?) = Unit
+            override fun onEndOfSpeech() = Unit
+            override fun onEvent(t: Int, b: Bundle?) = Unit
+        })
+        e.startListening(intent(lang))
+    }
+
+    /** Finish now and use what was heard. */
+    fun stop() { if (listening) ear?.stopListening() }
+    /** Destroyed, not just cancelled: a recogniser that is still stopping refuses the next speaker as busy. */
+    fun cancel() { turn++; if (listening) { listening = false; ear?.destroy(); ear = null } }
+    fun close() { cancel(); ear?.destroy(); ear = null }
+
+    companion object {
+        const val CHINESE = "cmn-Hans-CN"
+        /** Words a traveller says that a recogniser may take for something else, most of all with an accent it knows less well. */
+        val TRAVEL = arrayListOf("can't", "don't", "allergic", "allergic to peanuts", "seafood", "pork", "vegetarian", "not spicy", "toilet", "comfort room", "metro station", "train station", "airport",
+            "platform", "ticket", "taxi", "how much", "receipt", "refund", "discount", "passport", "hotel", "reservation", "luggage", "pharmacy", "medicine", "hospital", "ambulance", "police", "embassy",
+            "WeChat", "Alipay", "SIM card", "Wi-Fi", "hotpot", "Shanghai", "Beijing", "Guangzhou", "Shenzhen", "Chengdu")
+        const val QUIET = "Nothing heard. Press and speak closer to the phone."
+        const val CUT = "Cut off early. Is this right?"
+        var english = "en-US"
+    }
+}
