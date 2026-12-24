@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+*.apk
+.env
+relay/usage.json
+.kotlin/
+relay/*.log
+signing/
+.council/

@@ -1,0 +1,451 @@
+返回	Back
+首页	Home
+我的	Me
+消息	Messages
+搜索	Search
+设置	Settings
+更多	More
+全部	All
+取消	Cancel
+确定	OK
+确认	Confirm
+提交	Submit
+保存	Save
+删除	Delete
+编辑	Edit
+修改	Change
+关闭	Close
+完成	Done
+下一步	Next
+上一步	Previous
+跳过	Skip
+继续	Continue
+开始	Start
+重试	Retry
+刷新	Refresh
+分享	Share
+收藏	Favourite
+关注	Follow
+评论	Comments
+点赞	Like
+复制	Copy
+下载	Download
+安装	Install
+打开	Open
+更新	Update
+立即更新	Update now
+以后再说	Later
+暂不	Not now
+知道了	Got it
+我知道了	Got it
+同意	Agree
+不同意	Disagree
+同意并继续	Agree and continue
+拒绝	Decline
+允许	Allow
+禁止	Deny
+仅在使用时允许	Only while using
+登录	Log in
+注册	Sign up
+退出登录	Log out
+一键登录	One-tap login
+密码	Password
+验证码	Verification code
+获取验证码	Get code
+发送验证码	Send code
+重新发送	Resend
+手机号	Phone number
+请输入手机号	Enter phone number
+请输入验证码	Enter code
+忘记密码	Forgot password
+实名认证	ID verification
+身份证	PRC ID card
+护照	Passport
+姓名	Name
+语言	Language
+简体中文	Simplified Chinese
+扫一扫	Scan
+扫码	Scan code
+付款码	Payment code
+收付款	Pay / Receive
+收款	Receive money
+付款	Pay
+支付	Pay
+立即支付	Pay now
+去支付	Go to pay
+确认支付	Confirm payment
+确认付款	Confirm payment
+支付方式	Payment method
+支付宝	Alipay
+微信	WeChat
+微信支付	WeChat Pay
+银行卡	Bank card
+添加银行卡	Add bank card
+余额	Balance
+零钱	WeChat balance
+花呗	Huabei (credit)
+充值	Top up
+提现	Withdraw
+转账	Transfer
+红包	Red packet
+账单	Bills
+钱包	Wallet
+优惠券	Coupons
+优惠	Discount
+领取	Claim
+立即领取	Claim now
+去使用	Use now
+订单	Orders
+我的订单	My orders
+全部订单	All orders
+待付款	To pay
+待发货	To ship
+待收货	To receive
+待评价	To review
+待使用	To use
+已完成	Completed
+已取消	Cancelled
+取消订单	Cancel order
+退款	Refund
+申请退款	Request refund
+退款/售后	Refunds
+售后	After-sales
+购物车	Cart
+加入购物车	Add to cart
+立即购买	Buy now
+提交订单	Place order
+去结算	Checkout
+结算	Checkout
+合计	Total
+小计	Subtotal
+实付	Paid
+原价	Original price
+免费	Free
+包邮	Free shipping
+配送费	Delivery fee
+打包费	Packing fee
+起送	Minimum order
+数量	Quantity
+规格	Options
+选规格	Choose options
+库存	Stock
+售罄	Sold out
+已售罄	Sold out
+销量	Sales
+价格	Price
+综合	Best match
+筛选	Filter
+排序	Sort
+重置	Reset
+附近	Nearby
+推荐	Recommended
+热门	Popular
+外卖	Food delivery
+美食	Food
+酒店	Hotels
+酒店民宿	Hotels & stays
+电影	Movies
+景点	Attractions
+门票	Tickets
+景点门票	Attraction tickets
+机票	Flights
+火车票	Train tickets
+车票	Tickets
+汽车票	Bus tickets
+地铁	Metro
+公交	Bus
+打车	Ride
+骑行	Bike
+骑车	Bike
+步行	Walk
+驾车	Drive
+路线	Route
+导航	Navigate
+开始导航	Start navigation
+地址	Address
+收货地址	Delivery address
+新增地址	Add address
+新增收货地址	Add delivery address
+联系人	Contact
+备注	Note
+客服	Support
+联系客服	Contact support
+联系商家	Contact shop
+联系司机	Contact driver
+联系骑手	Contact courier
+帮助	Help
+投诉	Complain
+出发	Depart
+到达	Arrive
+出发地	From
+目的地	To
+出发站	From station
+到达站	To station
+始发站	First stop
+终点站	Last stop
+查询	Search
+查询车票	Search trains
+预订	Book
+立即预订	Book now
+预约	Reserve
+候补	Waitlist
+改签	Change ticket
+退票	Refund ticket
+检票口	Ticket gate
+候车室	Waiting room
+车厢	Carriage
+座位	Seat
+二等座	2nd class
+一等座	1st class
+商务座	Business class
+硬座	Hard seat
+软座	Soft seat
+硬卧	Hard sleeper
+软卧	Soft sleeper
+无座	Standing
+靠窗	Window
+过道	Aisle
+乘车人	Passenger
+乘客	Passenger
+添加乘车人	Add passenger
+成人	Adult
+儿童	Child
+学生	Student
+往返	Round trip
+单程	One way
+高铁	High-speed rail
+动车	D train
+今天	Today
+明天	Tomorrow
+后天	Day after tomorrow
+昨天	Yesterday
+周一	Mon
+周二	Tue
+周三	Wed
+周四	Thu
+周五	Fri
+周六	Sat
+周日	Sun
+上车地点	Pick-up point
+确认上车点	Confirm pick-up
+输入目的地	Enter destination
+你要去哪儿	Where to?
+您要去哪儿	Where to?
+呼叫快车	Call Express car
+快车	Express car
+特惠快车	Discount Express
+专车	Premier car
+出租车	Taxi
+拼车	Carpool
+顺风车	Hitch ride
+立即打车	Call ride
+等待接驾	Waiting for pick-up
+司机已到达	Driver has arrived
+点餐	Order food
+扫码点餐	Scan to order
+堂食	Eat in
+自取	Pick up
+自提	Pick up
+菜单	Menu
+招牌	Signature
+套餐	Set meal
+主食	Staples
+小吃	Snacks
+饮料	Drinks
+饮品	Drinks
+甜品	Desserts
+凉菜	Cold dishes
+热菜	Hot dishes
+汤	Soup
+米饭	Rice
+不辣	Not spicy
+微辣	Mild
+中辣	Medium spicy
+特辣	Extra spicy
+少冰	Less ice
+去冰	No ice
+正常冰	Regular ice
+常温	Room temp
+热	Hot
+冰	Iced
+无糖	No sugar
+半糖	Half sugar
+少糖	Less sugar
+全糖	Full sugar
+大杯	Large
+中杯	Medium
+小杯	Small
+加料	Add-ons
+已选	Selected
+选好了	Done choosing
+请选择	Please choose
+去下单	Order now
+餐具	Cutlery
+无需餐具	No cutlery
+发票	Invoice (fapiao)
+开发票	Request invoice
+营业中	Open
+休息中	Closed
+已打烊	Closed
+营业时间	Opening hours
+电话	Phone
+拨打电话	Call
+评分	Rating
+好评	Good reviews
+差评	Bad reviews
+人均	Per person
+团购	Group deals
+拼团	Group buy
+单独购买	Buy alone
+发起拼单	Start group buy
+会员	Member
+开通会员	Join membership
+自动续费	Auto-renews
+免密支付	Pay without password
+开通	Activate
+立即开通	Activate now
+积分	Points
+签到	Check in
+活动	Promotions
+广告	Ad
+直播	Live
+视频	Video
+通讯录	Contacts
+发现	Discover
+朋友圈	Moments
+小程序	Mini Program
+公众号	Official Account
+服务	Services
+添加朋友	Add friends
+发消息	Message
+按住说话	Hold to talk
+按住 说话	Hold to talk
+相册	Album
+拍照	Take photo
+从相册选择	Choose from album
+位置	Location
+充电宝	Power bank
+租借	Rent
+归还	Return
+扫码租借	Scan to rent
+押金	Deposit
+免押金	No deposit
+开锁	Unlock
+扫码开锁	Scan to unlock
+关锁	Lock
+网络异常	Network error
+网络错误	Network error
+加载中	Loading
+加载失败	Failed to load
+暂无数据	No data
+暂无	None
+系统繁忙	System busy
+操作失败	Failed
+操作成功	Success
+支付成功	Payment successful
+支付失败	Payment failed
+已售{0}	{0} sold
+已售{0}件	{0} sold
+月售{0}	{0} sold/month
+月售{0}+	{0}+ sold/month
+满{0}减{1}	{1} off over {0}
+满{0}元减{1}元	¥{1} off over ¥{0}
+满{0}可用	Orders over {0}
+{0}分钟	{0} min
+{0}小时	{0} h
+{0}公里	{0} km
+{0}千米	{0} km
+{0}米	{0} m
+{0}元	¥{0}
+{0}元起	From ¥{0}
+¥{0}起	From ¥{0}
+人均¥{0}	¥{0} per person
+{0}条评价	{0} reviews
+{0}条评论	{0} comments
+{0}人	{0} people
+{0}张	{0} tickets
+{0}件	{0} items
+共{0}件	{0} items
+{0}分	{0} pts
+约{0}分钟	About {0} min
+余{0}张	{0} left
+{0}月{1}日	{0}/{1}
+起送¥{0}	Min. order ¥{0}
+配送费¥{0}	Delivery ¥{0}
+立减{0}元	¥{0} off
+{0}号线	Line {0}
+{0}秒后重发	Resend in {0}s
+宫保鸡丁	Kung Pao chicken
+麻婆豆腐	Mapo tofu
+西红柿炒鸡蛋	Tomato and egg stir-fry
+番茄炒蛋	Tomato and egg stir-fry
+扬州炒饭	Yangzhou fried rice
+蛋炒饭	Egg fried rice
+鱼香肉丝	Shredded pork in garlic sauce
+回锅肉	Twice-cooked pork
+红烧肉	Braised pork belly
+糖醋里脊	Sweet and sour pork
+糖醋排骨	Sweet and sour ribs
+水煮鱼	Fish in hot chili oil
+水煮肉片	Pork in hot chili oil
+酸菜鱼	Fish with pickled greens
+夫妻肺片	Sliced beef and offal in chili oil
+口水鸡	Cold chicken in chili sauce
+大盘鸡	Big plate chicken
+黄焖鸡米饭	Braised chicken with rice
+北京烤鸭	Peking duck
+酸辣汤	Hot and sour soup
+酸辣粉	Hot and sour glass noodles
+麻辣烫	Spicy hot pot soup
+麻辣香锅	Spicy dry pot
+火锅	Hot pot
+小笼包	Soup dumplings
+生煎包	Pan-fried pork buns
+肉夹馍	Chinese pork burger
+煎饼果子	Savory crepe
+兰州拉面	Lanzhou beef noodles
+牛肉面	Beef noodles
+担担面	Dandan noodles
+重庆小面	Chongqing spicy noodles
+炸酱面	Noodles with soybean paste
+热干面	Hot dry sesame noodles
+螺蛳粉	River snail noodles
+过桥米线	Crossing-the-bridge rice noodles
+饺子	Dumplings
+馄饨	Wontons
+包子	Steamed buns
+豆浆	Soy milk
+油条	Fried dough stick
+珍珠奶茶	Bubble tea
+臭豆腐	Stinky tofu
+店长推荐	Manager's pick
+必点	Must-order
+必吃	Must-eat
+热销	Advertised bestseller
+人气	Popular
+特色	House special
+招牌菜	Signature dishes
+特色菜	House specials
+时价	Market price, ask
+大份	Large
+中份	Medium
+小份	Small
+汤类	Soups
+酒水	Drinks
+啤酒	Beer
+白酒	Chinese liquor
+烧烤	Barbecue
+海鲜	Seafood
+素菜	Vegetable dishes
+荤菜	Meat dishes
+白米饭	Plain rice
+拍黄瓜	Smashed cucumber salad
+地三鲜	Fried potato, eggplant and pepper
+干煸四季豆	Dry-fried green beans
+蒜蓉西兰花	Broccoli with garlic
+清炒时蔬	Stir-fried seasonal greens
+可乐鸡翅	Cola chicken wings
+辣子鸡	Chicken with dried chilies
+清蒸鲈鱼	Steamed sea bass
+皮蛋豆腐	Tofu with century egg
+酸梅汤	Sour plum drink

@@ -1,0 +1,2 @@
+<!-- Cleartext is limited in code (Llm.allowedRelay) to Tailscale addresses, which WireGuard already encrypts. -->
+<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>

@@ -1,0 +1,406 @@
+package dev.screenlens
+
+import org.json.JSONObject
+
+/** One piece of on-screen text (or a labelled icon). Coordinates are bitmap pixels. */
+data class Line(
+    val id: Int,
+    val text: String,
+    val left: Int, val top: Int, val right: Int, val bottom: Int,
+    val clickable: Boolean = false,
+    val state: String = "",
+    var english: String? = null,
+    var source: Source = Source.NONE,
+    var background: Int = -1,
+    /** The button around the text, when the app tells us where it is. */
+    val button: NodeBox? = null,
+) {
+    /** How far the reader dragged the label away, in bitmap pixels. */
+    var moveX = 0f
+    var moveY = 0f
+    val cx get() = (left + right) / 2f
+    val cy get() = (top + bottom) / 2f
+}
+
+enum class Source { NONE, GLOSSARY, CACHE, DEVICE, AI }
+
+data class Template(val key: String, val numbers: List<String>)
+
+data class Answer(val text: String, val targetId: Int?, val warning: String?, val needsImage: Boolean)
+
+/** A node from the accessibility tree, reduced to what we use. */
+data class NodeBox(
+    val left: Int, val top: Int, val right: Int, val bottom: Int,
+    val clickable: Boolean, val label: String, val state: String,
+) {
+    val area get() = (right - left).toLong() * (bottom - top)
+    fun contains(x: Float, y: Float) = x >= left && x < right && y >= top && y < bottom
+}
+
+/** One line of a menu. [price] is copied from the photo, never written by the AI. */
+data class Dish(
+    val id: Int, val zh: String, val english: String?, val price: String?, val mark: String?,
+    val spicy: Int? = null, val about: String? = null,
+)
+
+data class Glyph(val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+/** Pure functions only, so all of this is unit-testable off the phone. */
+object TextLogic {
+    private val number = Regex("""\d+(?:[.,:]\d+)*""")
+    private val sensitive = listOf(
+        Regex("""[\w.+-]+@[\w-]+\.[\w.]+"""),
+        Regex("""(?<!\d)\d{17}[\dXx](?!\d)"""),            // PRC ID card
+        Regex("""(?<!\d)(?:\d[ -]?){13,19}(?!\d)"""),       // bank card
+        Regex("""(?<!\d)(?:\+?86[ -]?)?1\d{2}[ -]?\d{4}[ -]?\d{4}(?!\d)"""), // mobile
+        Regex("""(?i)(?:护照|证件|passport)\D{0,8}[A-Z]{0,2}\d{6,9}"""),
+        Regex("""(?:验证码|校验码|动态码|密码)\D{0,6}\d{4,8}"""),  // one-time codes
+    )
+
+    fun hasHan(s: String) = s.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+
+    fun clean(s: String) = s.trim().replace(Regex("""\s+"""), " ")
+
+    fun isSensitive(s: String) = sensitive.any { it.containsMatchIn(s) }
+
+    fun mask(s: String) = sensitive.fold(s) { acc, r -> r.replace(acc, "[hidden]") }
+
+    /** "已售300件" -> "已售{0}件" + [300], so a changed count still hits the cache. */
+    fun template(s: String): Template {
+        val nums = mutableListOf<String>()
+        val key = number.replace(s) { nums += it.value; "{${nums.size - 1}}" }
+        return Template(key, nums)
+    }
+
+    fun fill(template: String, numbers: List<String>) =
+        Regex("""\{(\d+)\}""").replace(template) { numbers.getOrNull(it.groupValues[1].toInt()) ?: it.value }
+
+    /**
+     * Turns a translation into a reusable template, or null when that would be unsafe: a number was
+     * converted (8折 -> 20% off, 3万 -> 30,000), dropped, or appears twice.
+     */
+    fun templatize(numbers: List<String>, source: String, english: String): String? {
+        if (numbers.isEmpty()) return english
+        if (source.any { it in "折万亿点半成" } || numbers.toSet().size != numbers.size) return null
+        val found = number.findAll(english).map { it.value }.toList()
+        if (found.sorted() != numbers.sorted()) return null
+        return number.replace(english) { "{${numbers.indexOf(it.value)}}" }
+    }
+
+    /** Chinese has no spaces inside a phrase, so a space separates facts: "¥22 8折", "营业中  约35分钟". */
+    fun segments(s: String) = s.split(Regex("""[\s|｜·]+""")).filter { it.isNotEmpty() }
+
+    /** False when a translation lost or changed a number, such as a price. 8折 must come back as 20, 1.2万 as 12k or 12,000. */
+    fun numbersKept(source: String, english: String): Boolean {
+        val have = number.findAll(english).map { it.value.replace(",", "") }.toSet()
+        return number.findAll(source).all { m ->
+            val n = m.value.replace(",", "")
+            val v = n.toDoubleOrNull()
+            when (source.drop(m.range.last + 1).trimStart().firstOrNull()) {
+                '折' -> v != null && (fullPrice(v) || trim(100 - paid(v)) in have)
+                '万', '亿' -> v != null && (v * if (source[source.indexOfAny(charArrayOf('万', '亿'), m.range.last)] == '万') 1e4 else 1e8)
+                    .let { x -> listOf(1.0, 1e3, 1e6, 1e9).any { java.math.BigDecimal(x / it).setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() in have } }
+                '点', '成' -> true // 3点半 is 3:30
+                else -> n in have
+            }
+        }
+    }
+
+    /** 8折 and 85折 both state the share you pay: 80% and 85%. */
+    private fun paid(n: Double) = if (n < 10) n * 10 else n
+    private fun fullPrice(n: Double) = n == 10.0 || n == 100.0
+
+    private val spends = Regex("支付|付款|免密|扣款|自动续费|连续包|开通|订阅|充值|转账|提交订单|确认下单|立即购买|立即抢购")
+
+    /** Labels that move money or start a subscription, whatever the AI says about them. */
+    fun spendsMoney(s: String) = spends.containsMatchIn(s)
+
+    /** Offline translation writes "1, 204". */
+    fun tidy(english: String) = english.replace(Regex("""(\d), (\d{3})(?!\d)"""), "$1,$2").replace("¥ ", "¥")
+
+    /** "满族2%（第2名）" -> 满族 | 2 | %（ | 第 | 2 | 名 | ）, with 1.2万 and 8折 kept whole. */
+    fun pieces(s: String): List<String> = Regex("""\d[\d.,:]*\d[折万亿]?\+?|\d[折万亿]?\+?|[\u3400-\u9fff]+|[^\d\u3400-\u9fff]+""").findAll(s).map { it.value }.toList()
+
+    fun overlaps(a: Line, b: Line): Boolean {
+        val w = minOf(a.right, b.right) - maxOf(a.left, b.left); val h = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+        return w > 0 && h > minOf(a.bottom - a.top, b.bottom - b.top) / 4
+    }
+
+    /** Things machine translation reliably gets wrong. */
+    fun rule(s: String): String? {
+        if (price.replace(s, "").isBlank()) priceIn(s)?.let { return it } // 斤 is 500 g; offline translation says kg
+        Regex("""^(\d+(?:\.\d+)?)折(起)?$""").find(s)?.let {
+            val n = it.groupValues[1].toDouble()
+            if (fullPrice(n)) return "Full price"
+            val pay = paid(n)
+            if (pay > 0 && pay < 100) return if (it.groupValues[2].isEmpty()) "${trim(100 - pay)}% off" else "Up to ${trim(100 - pay)}% off"
+        }
+        Regex("""^(\d[\d,]*(?:\.\d+)?)(万|亿)(\+)?$""").find(s)?.let {
+            val n = it.groupValues[1].replace(",", "").toDouble()
+            val v = if (it.groupValues[2] == "万") n / 100 else n / 10
+            val unit = if (it.groupValues[2] == "万") "M" else "B"
+            val small = it.groupValues[2] == "万" && n < 100
+            return (if (small) "${trim(n * 10)}k" else "${trim(v)}$unit") + it.groupValues[3]
+        }
+        return null
+    }
+
+    private fun trim(d: Double) = (Math.round(d * 100) / 100.0).toString().removeSuffix(".0")
+
+    /** Short, non-personal strings only: UI labels are worth keeping, chat messages are not. */
+    fun mayPersist(s: String) = s.length <= 16 && !isSensitive(s)
+
+    /**
+     * Rebuilds spaces that OCR drops, and splits a row of separate buttons that it joins. Without this
+     * "¥22 8折" reads as ¥228. Digits are judged by the distance between centres, since a 1 is thin.
+     */
+    fun split(glyphs: List<Glyph>, h: Int): List<Pair<String, List<Glyph>>> {
+        val out = mutableListOf<Pair<StringBuilder, MutableList<Glyph>>>()
+        var prev: Glyph? = null
+        for (g in glyphs) {
+            val p = prev
+            prev = g
+            if (p == null || g.left - p.right > h * .9f) { out += StringBuilder(g.text) to mutableListOf(g); continue }
+            val digits = p.text.last().isDigit() && g.text.first().isDigit()
+            val gap = if (digits) (g.left + g.right - p.left - p.right) / 2f > h * .74f && g.left - p.right > h * .2f else g.left - p.right > h * .29f
+            if (gap) out.last().first.append(' ')
+            out.last().first.append(g.text)
+            out.last().second += g
+        }
+        return out.map { it.first.toString() to it.second }
+    }
+
+    /** 8折, 3万: the number itself changes in English, so offline translation is not trusted with it. */
+    fun convertsNumbers(s: String) = Regex("""\d\s*[折万亿]""").containsMatchIn(s)
+
+    /** Adds what OCR cannot see: tappability, selected/disabled state, exact text, and labelled icons. */
+    fun merge(ocr: List<Line>, nodes: List<NodeBox>, w: Int, h: Int, visible: (NodeBox) -> Boolean = { false }): List<Line> {
+        val screen = w.toLong() * h
+        val sorted = nodes.filter { it.area > 0 }.sortedBy { it.area }
+        // A lone character the app does not have is usually an icon: a little house reads as 白.
+        val known = nodes.filter { hasHan(it.label) }.takeIf { it.size >= 5 }?.joinToString("") { it.label }
+        val out = ocr.filterNot { it.text.length == 1 && hasHan(it.text) && known != null && it.text !in known }.map { l ->
+            val over = sorted.filter { it.contains(l.cx, l.cy) }
+            val exact = over.firstOrNull { sameText(it.label, l.text) }
+            l.copy(
+                text = exact?.label?.let(::clean) ?: l.text,
+                clickable = over.any { it.clickable && it.area < screen * 35 / 100 },
+                button = over.firstOrNull { it.clickable && it.area < screen / 10 },
+                state = over.firstOrNull { it.state.isNotEmpty() && it.area < screen / 10 }?.state ?: "",
+            )
+        }.toMutableList()
+        // OCR sometimes skips a whole line. The app's own text fills the gap where something is really drawn.
+        for (n in sorted) {
+            if (!hasHan(n.label) || n.label.length > 40 || n.area > screen / 12 || n.bottom - n.top > h / 10) continue
+            if (n.right - n.left < (n.bottom - n.top) * n.label.length * .55f) continue // too narrow for its words: an icon's name
+            if (out.any { it.left < n.right && it.right > n.left && minOf(it.bottom, n.bottom) - maxOf(it.top, n.top) > (it.bottom - it.top) / 4 } || !visible(n)) continue
+            val button = sorted.firstOrNull { it.clickable && it.area < screen / 10 && it.contains((n.left + n.right) / 2f, (n.top + n.bottom) / 2f) }
+            // Assume text of a usual size, starting at the left; the box itself is often the full width.
+            val size = minOf((n.bottom - n.top) * 7 / 10, w / 18)
+            val pad = (n.bottom - n.top - size) / 2
+            val right = if (button != null) n.right else minOf(n.right, n.left + pad + size * n.label.length)
+            out += Line(out.size + 1, clean(n.label), n.left, n.top + pad, right, n.bottom - pad, button != null, n.state, button = button)
+        }
+        var unnamed = 0
+        for (n in sorted) {
+            if (!n.clickable || n.label.length > 60 || n.area > screen / if (n.label.isBlank()) 50 else 10) continue
+            if (out.any { n.contains(it.cx, it.cy) }) continue
+            if (n.label.isBlank() && (n.right - n.left < 12 || n.bottom - n.top < 12 || unnamed++ >= 15)) continue
+            out += Line(out.size + 1, clean(n.label).ifEmpty { "?" }, n.left, n.top, n.right, n.bottom, true, listOf("icon", n.state).filter { it.isNotEmpty() }.joinToString(" "))
+        }
+        return readingOrder(out).mapIndexed { i, l -> l.copy(id = i + 1) }
+    }
+
+    /**
+     * Live labels: a line over pixels that did not change keeps its old label, so nothing flickers when only a
+     * banner moves and OCR words the rest slightly differently. [cells] marks changed cells, row by row.
+     */
+    fun steady(old: List<Line>, new: List<Line>, cells: BooleanArray, cols: Int, rows: Int, w: Int, h: Int): List<Line> {
+        val kept = old.filter { l ->
+            (l.top * rows / h..l.bottom * rows / h).none { y -> (l.left * cols / w..l.right * cols / w).any { x -> x in 0 until cols && y in 0 until rows && cells[y * cols + x] } }
+        }
+        return kept + new.filter { n -> kept.none { it.left < n.right && n.left < it.right && it.top < n.bottom && n.top < it.bottom } }
+    }
+
+    private val price = Regex("""(?:[¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*元)(?:\s*[/／每]\s*[份斤例位只个串碗杯两克g盘瓶条打盅笼]+)?|时价""")
+    private val bare = Regex("""^\d{1,4}(?:\.\d{1,2})?(?:\s*[/／]\s*[份斤例位只个串碗杯两盘瓶条打盅笼])?$""")
+    private val units = mapOf('份' to "portion", '斤' to "500 g", '例' to "serving", '位' to "person", '只' to "whole", '个' to "piece", '串' to "skewer",
+        '碗' to "bowl", '杯' to "cup", '两' to "50 g", '盘' to "plate", '瓶' to "bottle", '条' to "piece", '打' to "dozen", '盅' to "pot", '笼' to "basket")
+    private val marks = listOf("店长推荐" to "Manager's pick", "招牌" to "Signature dish", "必点" to "Must-order", "必吃" to "Must-eat", "热销" to "Advertised as a bestseller",
+        "热卖" to "Advertised as a bestseller", "爆款" to "Advertised as a hit", "人气" to "Advertised as popular", "推荐" to "Recommended", "特色" to "House special")
+
+    /** Every price in the text, in English: "¥38/份" -> "¥38 / portion". Null when there is none. */
+    fun priceIn(s: String): String? {
+        val t = s.trim()
+        val found = if (bare.matches(t)) listOf("¥$t") else price.findAll(t).map { it.value }.toList()
+        if (found.isEmpty()) return null
+        return found.joinToString("  ") { p ->
+            if (p == "时价") return@joinToString "Market price, ask"
+            val n = number.find(p)!!.value
+            "¥$n" + (p.lastOrNull { it in units }?.let { " / ${units[it]}" } ?: "")
+        }
+    }
+
+    fun markIn(s: String) = marks.firstOrNull { it.first in s }?.second
+
+    /** 招牌热菜, 主食酒水: a section title is made only of these characters. */
+    private fun heading(s: String) = s.all { it in "招牌特色热凉冷荤素菜主食酒水汤类饮料小吃甜品点心系列推荐本店" }
+
+    /**
+     * Menu lines with their price: written in the line, to the right in the same row with no other dish between, or right
+     * below. Anything less certain has no price; the traveller is told to check.
+     */
+    fun dishes(lines: List<Line>, tilt: Float = 0f): List<Dish> {
+        fun y(l: Line) = l.cy - l.cx * tilt // where the line would be on a straight photo
+        fun name(l: Line) = clean(price.replace(l.text, " ").replace(Regex("""[.·…]{2,}|[|｜]"""), " ").trim(' ', '.', '·', '…', '-', '—'))
+        fun onlyMark(l: Line) = marks.any { (zh, _) -> name(l).let { it == zh || it == zh + "菜" || (it.contains(zh) && it.length <= zh.length + 1) } }
+        val names = lines.filter { hasHan(name(it)) && name(it).length in 1..24 && !onlyMark(it) && !heading(name(it)) }
+        val tags = lines.filter { priceIn(it.text) != null && it !in names }
+        val used = mutableSetOf<Int>()
+        val priced = names.associate { n ->
+            val height = n.bottom - n.top
+            val row = tags.filter { t -> t.left >= n.right - height / 2 && kotlin.math.abs(y(t) - y(n)) < height * .6f }.sortedBy { it.left }
+                .filter { t -> names.none { o -> o !== n && o.left >= n.right - height / 2 && o.right <= t.left + height / 2 && kotlin.math.abs(y(o) - y(n)) < height * .6f } }
+                .let { r -> r.take(1) + r.drop(1).zip(r).takeWhile { (b, a) -> b.left - a.right < height * 4 }.map { it.first } } // 大/小 price columns
+            val below = if (row.isNotEmpty()) emptyList() else tags.filter { t -> t.top >= n.cy && t.top - n.bottom < height * 1.2f && t.left < n.right && t.right > n.left }.take(1)
+            n.id to (priceIn(n.text) ?: (row + below).filter { used.add(it.id) }.joinToString("  ") { priceIn(it.text)!! }.ifEmpty { null })
+        }
+        return names.map { n ->
+            val height = n.bottom - n.top
+            val near = lines.firstOrNull { m -> onlyMark(m) && kotlin.math.abs(y(m) - y(n)) < height * 1.3f && m.right > n.left - height * 3 && m.left < n.right + height * 3 &&
+                names.minByOrNull { kotlin.math.abs(y(it) - y(m)) * 2 + maxOf(0, it.left - m.right, m.left - it.right) } === n }
+            Dish(n.id, name(n), n.english?.takeIf { it != n.text }?.let { e -> Regex("""\s*¥\s*\d.*$""").replace(e, "") }?.ifBlank { null }, priced[n.id], markIn(n.text) ?: near?.let { markIn(it.text) })
+        }
+    }
+
+    /**
+     * Rows of id|Chinese|English|price ids|spicy|about|mark. Prices are the photo's own text. The layout decides which one
+     * belongs to a dish; a price only the AI matched, or where the two disagree, is marked to be checked.
+     */
+    fun decodeMenu(reply: String, lines: List<Line>, tilt: Float = 0f): List<Dish> {
+        val byId = lines.associateBy { it.id }
+        val local = dishes(lines, tilt).associateBy { it.id }
+        return reply.lines().mapNotNull { row ->
+            val p = row.split('|').map { it.trim() }
+            val l = p.getOrNull(0)?.toIntOrNull()?.let { byId[it] } ?: return@mapNotNull null
+            if (p.size < 6 || p[2].isEmpty() || !hasHan(p[1])) return@mapNotNull null
+            val prices = p[3].split(',').mapNotNull { it.trim().toIntOrNull() }.mapNotNull { byId[it] }.mapNotNull { priceIn(it.text) }.distinct()
+            val mine = local[l.id]?.price; val ai = prices.joinToString("  ")
+            val shown = when { mine != null && (ai.isEmpty() || ai == mine) -> mine; mine == null && ai.isEmpty() -> null; else -> (mine ?: ai) + " ?" }
+            // A mark must at least partly be readable in the photo next to the dish.
+            val mark = local[l.id]?.mark ?: p.getOrNull(6)?.takeIf { m -> m.length >= 2 && lines.any { o -> kotlin.math.abs(o.cy - l.cy) < (l.bottom - l.top) * 1.3f && o.left < l.right + (l.bottom - l.top) * 3 && o.right > l.left && m.count { it in o.text } * 2 >= m.length } }?.let(::markIn)
+            Dish(l.id, p[1], p[2], shown, mark, p[4].toIntOrNull()?.takeIf { it in 0..3 }, p[5].ifEmpty { null })
+        }.distinctBy { it.id }
+    }
+
+    /** The rows to read again, widened so no label on screen is cut in half. Null when nothing changed. */
+    fun band(old: List<Line>, cells: BooleanArray, cols: Int, rows: Int, h: Int): IntRange? {
+        val hit = (0 until rows).filter { y -> (0 until cols).any { cells[y * cols + it] } }
+        if (hit.isEmpty()) return null
+        var top = (hit.first() - 1) * h / rows; var bottom = (hit.last() + 2) * h / rows
+        while (true) {
+            val cut = old.firstOrNull { it.top < bottom && it.bottom > top && (it.top - 4 < top || it.bottom + 4 > bottom) } ?: break
+            top = minOf(top, cut.top - 4); bottom = maxOf(bottom, cut.bottom + 4)
+        }
+        return maxOf(0, top) until minOf(h, bottom)
+    }
+
+    /** Top to bottom, then left to right. OCR order is arbitrary, and neighbours tell the model what a repeated button belongs to. */
+    fun readingOrder(lines: List<Line>): List<Line> {
+        val rows = mutableListOf<MutableList<Line>>()
+        for (l in lines.sortedBy { it.cy }) {
+            val row = rows.lastOrNull()
+            if (row != null && l.cy < row[0].bottom && l.cy > row[0].top) row += l else rows += mutableListOf(l)
+        }
+        return rows.flatMap { r -> r.sortedBy { it.left } }
+    }
+
+    /** "少冰半糖" -> 少冰 + 半糖, but only when known words cover all of it. */
+    fun compound(s: String, known: Map<String, String>): String? {
+        if (s.length !in 4..12) return null
+        val best = arrayOfNulls<List<String>>(s.length + 1)
+        best[0] = emptyList()
+        for (end in 2..s.length) for (start in 0..end - 2) {
+            val before = best[start] ?: continue
+            val word = known[s.substring(start, end)] ?: continue
+            if (best[end].let { it == null || it.size > before.size + 1 }) best[end] = before + word
+        }
+        return best[s.length]?.joinToString(", ")
+    }
+
+    /** Nearly the same length and mostly the same characters: a misread, so trust the app's own text. */
+    private fun sameText(a: String, b: String): Boolean {
+        val x = a.filterNot { it.isWhitespace() }; val y = b.filterNot { it.isWhitespace() } // OCR drops spaces: ¥22 8折 -> ¥228折
+        val off = kotlin.math.abs(x.length - y.length)
+        if (x.isEmpty() || off > maxOf(1, maxOf(x.length, y.length) / 5)) return false
+        // 未支付 and 已支付, or two different prices, are never the same text.
+        if (x.filter { it.isDigit() } != y.filter { it.isDigit() } || x.filter { it in "未已不无免非" } != y.filter { it in "未已不无免非" }) return false
+        val left = y.toMutableList()
+        return x.count { left.remove(it) } * 100 >= maxOf(x.length, y.length) * if (off > 1) 70 else 50
+    }
+
+    /** Lines whose centre is in the loop, or whose box the loop substantially covers. */
+    fun insideLoop(lines: List<Line>, loop: List<Pair<Float, Float>>): List<Line> {
+        if (loop.size < 3) return emptyList()
+        val circled = lines.filter { l ->
+            var hits = 0
+            for (i in 0..4) for (j in 0..2) {
+                val x = l.left + (l.right - l.left) * (i + .5f) / 5
+                val y = l.top + (l.bottom - l.top) * (j + .5f) / 3
+                if (inside(loop, x, y)) hits++
+            }
+            hits >= 5
+        }
+        // People also underline or strike through; then take whatever the stroke ran along.
+        return circled.ifEmpty {
+            lines.filter { l ->
+                val pad = (l.bottom - l.top) / 2
+                val on = loop.filter { (x, y) -> x >= l.left && x <= l.right && y >= l.top && y <= l.bottom + pad }
+                on.size > 1 && on.maxOf { it.first } - on.minOf { it.first } > (l.right - l.left) * .4f
+            }
+        }
+    }
+
+    fun inside(p: List<Pair<Float, Float>>, x: Float, y: Float): Boolean {
+        var c = false
+        var j = p.size - 1
+        for (i in p.indices) {
+            val (xi, yi) = p[i]; val (xj, yj) = p[j]
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c
+            j = i
+        }
+        return c
+    }
+
+    /** `id x,y,w,h*text` with positions as percentages: about a dozen tokens a line. */
+    fun encodeScreen(lines: List<Line>, w: Int, h: Int): String = lines.joinToString("\n") { l ->
+        val x = 100 * l.left / w; val y = 100 * l.top / h
+        val ww = 100 * (l.right - l.left) / w; val hh = 100 * (l.bottom - l.top) / h
+        val st = if (l.state.isEmpty()) "" else "(${l.state})"
+        "${l.id} $x,$y,$ww,$hh${if (l.clickable) "*" else " "}${mask(l.text)}$st"
+    }
+
+    fun encodeBatch(texts: List<String>) = texts.mapIndexed { i, s -> "${i + 1}|${mask(s)}" }.joinToString("\n")
+
+    fun decodeBatch(reply: String, count: Int): Map<Int, String> =
+        reply.lines().mapNotNull { row ->
+            val m = Regex("""^\s*(\d+)\s*\|\s*(.+?)\s*$""").find(row) ?: return@mapNotNull null
+            val i = m.groupValues[1].toInt() - 1
+            if (i in 0 until count) i to m.groupValues[2] else null
+        }.toMap()
+
+    /** A target the model invented must never be highlighted, hence [validIds]. */
+    fun decodeAnswer(reply: String, validIds: Set<Int>): Answer {
+        if ('{' !in reply) return Answer(reply.trim().ifEmpty { "No answer came back. Try again." }, null, null, false)
+        val body = reply.substringAfter('{', "").substringBeforeLast('}', "")
+        val o = runCatching { JSONObject("{$body}") }.getOrNull()
+            ?: return Answer(reply.trim().ifEmpty { "No answer came back. Try again." }, null, null, false)
+        val target = if (o.isNull("target")) null else o.optInt("target", -1).takeIf { it in validIds }
+        return Answer(
+            o.optString("answer").ifBlank { "No answer came back. Try again." },
+            target,
+            if (o.isNull("warning")) null else o.optString("warning").ifBlank { null },
+            o.optBoolean("need_image", false),
+        )
+    }
+}
