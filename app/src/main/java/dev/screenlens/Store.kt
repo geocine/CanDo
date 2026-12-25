@@ -52,6 +52,12 @@ class Store(ctx: Context) {
     var placeNames: Boolean get() = prefs.getBoolean("names", false); set(v) = prefs.edit().putBoolean("names", v).apply()
     /** Recordings are turned into English while they are made. */
     var liveTape: Boolean get() = prefs.getBoolean("live", true); set(v) = prefs.edit().putBoolean("live", v).apply()
+    /** The reader's own currency, the last bank rates as they came, when that was, and a rate they typed: "SGD=5.1". */
+    var home: String get() = prefs.getString("home", "SGD")!!; set(v) = prefs.edit().putString("home", v).apply()
+    var rates: String get() = prefs.getString("rates", "")!!; set(v) = prefs.edit().putString("rates", v).apply()
+    var rateAt: Long get() = prefs.getLong("rateAt", 0); set(v) = prefs.edit().putLong("rateAt", v).apply()
+    var rateTried: Long get() = prefs.getLong("rateTried", 0); set(v) = prefs.edit().putLong("rateTried", v).apply()
+    var ownRate: String get() = prefs.getString("ownRate", "")!!; set(v) = prefs.edit().putString("ownRate", v).apply()
     var stay: String get() = secret("stay"); set(v) = putSecret("stay", v)
     /** Chinese sentences ticked on the order card. */
     var wishes: Set<String> get() = prefs.getStringSet("wish", emptySet())!!.toSet(); set(v) = prefs.edit().putStringSet("wish", v).apply()

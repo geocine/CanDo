@@ -53,6 +53,7 @@ The recorder needs speech recognition on that PC: an NVIDIA card with 5 GB free,
 | Recorder, with **Live translation** on or when you press **Translate** | The sound to your home PC only, its text to the AI | 50 per sentence |
 | My trip | Your question and the notes that fit it | 500 to 1,500 |
 | Places, when you press **Where am I?** or turn on **Find addresses** | The position to Google, for its address. With **Find addresses** on, a question like "where did we eat?" also sends your saved places to the AI | 0 for the address, about 45 for each place sent with a question |
+| Money | A request for the day's bank rates to frankfurter.dev, when CanDo opens or shows a price and the last ones are 12 hours old. Never an amount | 0 |
 | Ask a question | Screen text and positions | 800 to 1,400 |
 | Explain a menu | Menu text and positions | 1,200 for 14 dishes |
 | Look at picture | The above and a small crop | 1,150 |

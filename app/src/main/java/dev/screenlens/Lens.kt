@@ -74,6 +74,7 @@ object Lens {
     lateinit var brain: Brain
     lateinit var places: Places
     lateinit var tapes: Tapes
+    lateinit var money: Money
     lateinit var home: Home
     lateinit var scribe: Scribe
     /** The network that tells speech from noise; see [Speech]. */
@@ -112,7 +113,7 @@ object Lens {
         app = ctx
         store = Store(ctx); val net = ctx.getSystemService(android.net.ConnectivityManager::class.java)
         brain = Brain(ctx); llm = Llm(store, net, brain); trip = Trip(ctx); places = Places(ctx) { trip.file }
-        tapes = Tapes(ctx); home = Home(store, net); scribe = Scribe(ctx)
+        tapes = Tapes(ctx); money = Money(store); home = Home(store, net); scribe = Scribe(ctx)
         val began = System.currentTimeMillis()
         Thread { runCatching { tapes.mend(began) }; scribe.kick() }.start()
         runCatching { net.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() { override fun onAvailable(n: android.net.Network) { llm.changed(); scribe.kick() } }) }

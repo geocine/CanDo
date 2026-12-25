@@ -170,14 +170,20 @@ class ListActivity : Activity() {
             for (d in shown) rows.put(card(), 10).apply {
                 val head = LinearLayout(context)
                 head.addView(text(d.english ?: d.zh, 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-                if (menu) head.addView(text(d.price ?: "?", 18f, if (d.price?.endsWith("?") != false) Ui.WARN else Ui.INK, true).apply { setPadding(dp(12), 0, 0, 0) })
+                val mine = Lens.money.beside(if (menu) d.price.orEmpty() else d.zh) // beside the price, never in it: the rate changes and the menu does not
+                if (menu) head.addView(column().apply {
+                    setPadding(dp(12), 0, 0, 0)
+                    addView(text(d.price ?: "?", 18f, if (d.price?.endsWith("?") != false) Ui.WARN else Ui.INK, true).apply { gravity = Gravity.END })
+                    if (mine.isNotEmpty()) addView(text(mine.replace(" · ", "\n"), 14f, Ui.MUTED).apply { gravity = Gravity.END })
+                })
                 put(head)
                 if (d.english != null) put(text(d.zh, 16f, Ui.MUTED), 2)
+                if (!menu && mine.isNotEmpty()) put(text(mine.replace(" · ", "\n"), 15f, Ui.GOOD), 4)
                 d.mark?.let { put(text("★ $it", 14f, Ui.WARN, true), 6) }
                 val more = listOfNotNull(d.about, d.spicy?.let { listOf("Not spicy", "Mild", "Spicy", "Very spicy").getOrNull(it) }).joinToString(" · ")
                 if (more.isNotEmpty()) put(text(more, 15f), 6)
                 setOnClickListener { speaker.say(d.zh, true) }
-                contentDescription = listOfNotNull(d.english, d.zh, d.price, d.mark, more).joinToString(", ")
+                contentDescription = listOfNotNull(d.english, d.zh, d.price, mine.ifEmpty { null }, d.mark, more).joinToString(", ")
                 if (menu && (d.price != null || d.about != null)) {
                     val n = Order.picked[d.zh] ?: 0
                     val step = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.END }

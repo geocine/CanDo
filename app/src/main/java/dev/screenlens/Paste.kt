@@ -135,6 +135,7 @@ class PasteActivity : ComponentActivity() {
         val id = run
         result.put(card()).apply {
             val words = put(text(first, 19f).apply { setTextIsSelectable(true) })
+            Lens.money.beside(from).let { if (it.isNotEmpty()) put(text(it.replace(" · ", "\n"), 16f, Ui.GOOD), 8) }
             val figures = put(text("⚠  The numbers may be wrong. Check them against the original.", 15f, Ui.WARN, true), 8)
             val means = put(text(back?.let { "Rough check: $it" }.orEmpty(), 14f, Ui.MUTED), 8)
             fun show() {

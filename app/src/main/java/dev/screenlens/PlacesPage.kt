@@ -37,7 +37,7 @@ class PlacesActivity : Activity() {
             val bin = icon(R.drawable.ic_delete, "Delete all places") { wipe() }; wipe = bin
             page.put(head("Places", bin))
             page.put(big("Where am I?", R.drawable.ic_trip, Ui.ACCENT) { whereAmI() }, 16)
-            page.put(text("The address in Chinese, to copy or to show to a driver. Asks Google for it.", 14f, Ui.MUTED), 8)
+            page.put(text("The address, in Chinese when you are in China, to copy or to show to a driver. Asks Google for it.", 14f, Ui.MUTED), 8)
             status = page.put(text("", 15f, Ui.WARN).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE; visibility = View.GONE }, 8)
             controls = page.put(card(), 16)
             days = page.put(column(), 8)
@@ -143,9 +143,9 @@ class PlacesActivity : Activity() {
                         addView(column().apply {
                             put(text(if (p.id == current) "Since ${CLOCK.format(Instant.ofEpochMilli(p.at).atZone(zone))}, last checked ${CLOCK.format(Instant.ofEpochMilli(p.till).atZone(zone))}" else times(p), 14f, Ui.MUTED))
                             if (p.zh.isEmpty()) put(text(if (Lens.store.placeNames) "No address yet" else "Position saved. Tap for its address", 16f), 4)
-                            else { put(text(p.name.ifEmpty { p.zh }, 17f, bold = true), 4); if (p.name.isNotEmpty()) put(text(p.zh, 15f), 2); if (p.en.isNotEmpty()) put(text(p.en, 14f, Ui.MUTED), 2) }
+                            else { put(text(p.name.ifEmpty { p.zh }, 17f, bold = true), 4); if (p.name.isNotEmpty()) put(text(p.zh, 15f), 2); if (p.en.isNotEmpty() && p.en != p.zh) put(text(p.en, 14f, Ui.MUTED), 2) }
                         }, LinearLayout.LayoutParams(0, -2, 1f))
-                        if (p.zh.isNotEmpty()) addView(icon(R.drawable.ic_copy, "Copy the Chinese address") { Places.copy(this@PlacesActivity, p.zh) }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(12) })
+                        if (p.zh.isNotEmpty()) addView(icon(R.drawable.ic_copy, "Copy the address") { Places.copy(this@PlacesActivity, p.zh) }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(12) })
                     }
                 }
             }
@@ -165,11 +165,11 @@ class PlacesActivity : Activity() {
         if (p.zh.isNotEmpty()) {
             page.put(text(p.zh, 22f, bold = true).apply { setTextIsSelectable(true) }, 6)
             if (p.name.isNotEmpty()) page.put(text("Near ${p.name}", 16f).apply { setTextIsSelectable(true) }, 6)
-            if (p.en.isNotEmpty()) page.put(text(p.en, 15f, Ui.MUTED), 6)
+            if (p.en.isNotEmpty() && p.en != p.zh) page.put(text(p.en, 15f, Ui.MUTED), 6)
         } else page.put(text(trouble ?: "Only the position is saved.", 17f), 6)
         val near = if (p.acc > 0) "Right to about ${p.acc.toInt()} m. " else ""
         page.put(text(near + if (p.zh.isEmpty()) "Amap can still show the spot." else "The house number can be a neighbour's. Amap gets the exact spot.", 14f, Ui.MUTED), 6)
-        if (p.zh.isNotEmpty()) page.put(pictured("Copy Chinese address", R.drawable.ic_copy, Ui.ACCENT) { Places.copy(this@PlacesActivity, p.zh) }, 16)
+        if (p.zh.isNotEmpty()) page.put(pictured(if (TextLogic.hasHan(p.zh)) "Copy Chinese address" else "Copy address", R.drawable.ic_copy, Ui.ACCENT) { Places.copy(this@PlacesActivity, p.zh) }, 16)
         else if (!here) { lateinit var b: android.widget.Button
             b = page.put(button("Ask Google for the address", Ui.ACCENT) { b.isEnabled = false; b.text = "Looking…"; Thread { val ok = Lens.places.name(p.id); val q = Lens.places.get(p.id); runOnUiThread { if (!isDestroyed && d.isShowing) { if (ok && q != null) { d.dismiss(); show(q, null, seen) } else { b.isEnabled = true; b.text = "No answer. Try again" }; list() } } }.start() }, 16) }
         page.put(pictured("Open in Amap", R.drawable.ic_trip) { Places.open(this@PlacesActivity, p.lat, p.lon, p.name.ifEmpty { p.zh.ifEmpty { "CanDo" } }) }, 10)

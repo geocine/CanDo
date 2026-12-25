@@ -76,6 +76,7 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".MoneyActivity" android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity android:name=".PlacesActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
         <service android:name=".PlaceService" android:exported="false" android:foregroundServiceType="location" />
         <service android:name=".TapeService" android:exported="false" android:foregroundServiceType="microphone" />

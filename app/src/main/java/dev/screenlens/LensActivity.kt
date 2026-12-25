@@ -289,7 +289,7 @@ class LensActivity : Activity() {
         Lens.llm.wake()
         showPanel(true, sel.maxByOrNull { it.bottom } ?: view.loopLine())
         if (sel.isEmpty()) { out.text = if (view.hasLoop) "No text in there. Press “What is this?” to send a small picture of it." else "Nothing selected"; return }
-        out.text = sel.take(12).joinToString("\n") { if (it.english == null || it.english == it.text) it.text else "${it.text}  →  ${it.english}" }
+        out.text = sel.take(12).joinToString("\n") { (if (it.english == null || it.english == it.text) it.text else "${it.text}  →  ${it.english}") + Lens.money.beside(it.text).let { m -> if (m.isEmpty()) "" else "  ($m)" } }
     }
 
     private fun place(s: Shot) = s.app.ifEmpty { if (s.picked) "picture" else if (s.photo) "photo" else "" }

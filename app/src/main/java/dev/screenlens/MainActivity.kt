@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var bubble: TextView
     private lateinit var bubbleHow: TextView
     private lateinit var record: TextView
+    private lateinit var money: TextView
     private val ears by lazy { Ears(this) }
 
     override fun onCreate(s: Bundle?) { super.onCreate(s); build() }
@@ -53,6 +54,12 @@ class MainActivity : Activity() {
             square(R.drawable.ic_trip, "My trip", "Ask about what you saw") { go(TripActivity::class.java) })
         two(square(R.drawable.ic_people, "Phrases", "Ready to show and say") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) },
             square(R.drawable.ic_hotel, "My hotel", "Show it to a driver") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "hotel")) })
+        page.put(tile { go(MoneyActivity::class.java) }, 12).apply {
+            put(row()).apply {
+                addView(badge(R.drawable.ic_money, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+                addView(column().apply { put(text("Money", 18f, bold = true)); money = put(text("", 14f, Ui.MUTED), 2) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
+            }
+        }
         page.put(tile { go(SettingsActivity::class.java) }, 12).apply {
             bubble = put(text("", 17f, bold = true)); bubbleHow = put(text("", 15f, Ui.MUTED), 4)
         }
@@ -73,9 +80,12 @@ class MainActivity : Activity() {
         super.onResume()
         PlaceService.ensure(this)
         if (size != Lens.store.textScale) build()
+        worth(); Lens.money.changed = ::worth
         look(LensService.instance != null || packageName in android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty())
         bubble.postDelayed({ if (!isDestroyed && hasWindowFocus()) look(LensService.instance != null) }, 2_500) // Android needs a moment to start it
     }
+    private fun worth() { money.text = "¥100 ${Lens.money.beside("¥100")}" }
+    override fun onPause() { super.onPause(); Lens.money.changed = null }
     private fun look(on: Boolean) {
         bubble.text = if (on) "●  Bubble is on" else "○  Bubble is off"; bubble.setTextColor(if (on) Ui.GOOD else Ui.INK)
         bubbleHow.text = if (on) "Tap it in any app to read the screen in English. Hold it for live labels." else "Turn it on to read any app in English."
