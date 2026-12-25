@@ -8,3 +8,8 @@ relay/usage.json
 relay/*.log
 signing/
 .council/
+relay/speech/llama/
+relay/speech/llama.pid
+relay/speech/*.gguf
+relay/speech/*.zip
+relay/speech/*.part

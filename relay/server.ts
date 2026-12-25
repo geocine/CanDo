@@ -3,15 +3,17 @@
 import { networkInterfaces } from "node:os";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { real, Speech, SpeechError } from "./speech";
 
 const env = process.env;
-const here = new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const here = fileURLToPath(new URL(".", import.meta.url)).replaceAll("\\", "/");
 let TOKEN = env.RELAY_TOKEN ?? "";
 if (!TOKEN) {
   // First run: make a token and keep it.
   TOKEN = randomBytes(12).toString("hex");
   appendFileSync(`${here}.env`, `\nRELAY_TOKEN=${TOKEN}\n`);
-  console.log(`Created a relay token. Type it into CanDo on the phone: ${TOKEN}`);
+  console.log("Created a relay token. Type RELAY_TOKEN from relay/.env into CanDo on the phone."); // not the token itself: this goes into a log
 }
 if (TOKEN.length < 24) throw new Error("RELAY_TOKEN must be 24 characters or more");
 const CAP = Number(env.DAILY_TOKEN_CAP ?? 300_000);
@@ -96,7 +98,25 @@ const server = Bun.serve({
     if (!authorised(req)) return fail(401, "Wrong relay token");
     const path = new URL(req.url).pathname;
     if (path === "/health")
-      return Response.json({ ok: true, providers: Object.keys(providers).filter((p) => providers[p].key), usage: current(), cap: CAP });
+      return Response.json({ ok: true, providers: Object.keys(providers).filter((p) => providers[p].key), usage: current(), cap: CAP, speech: speech.status });
+    if (path === "/speech" && req.method === "POST") {
+      const { load } = await req.json().catch(() => ({})) as any;
+      if (load) speech.load().catch(() => {}); else speech.unload(); // answers at once; /health tells when it is ready
+      return Response.json({ speech: speech.status });
+    }
+    if (path === "/hear" && req.method === "POST") {
+      const sound = new Uint8Array(await req.arrayBuffer());
+      if (!sound.length || sound.length > 600_000) return fail(400, "A piece of sound must be under 600 KB");
+      let before = "";
+      try { before = decodeURIComponent(req.headers.get("x-before") ?? "").slice(0, 300); } catch {}
+      server.timeout(req, 150); // the model may have to load first
+      const began = Date.now();
+      try {
+        const heard = await speech.hear(sound, before);
+        console.log(`${new Date().toISOString()} speech 200 ${Math.round(sound.length / 1000)}KB ${Date.now() - began}ms`);
+        return Response.json(heard);
+      } catch (e) { return e instanceof SpeechError ? fail(e.status, e.message) : fail(502, "Speech failed"); }
+    }
     if (path !== "/chat" || req.method !== "POST") return fail(404, "Not found");
 
     const name = req.headers.get("x-provider") ?? "deepseek";
@@ -142,4 +162,8 @@ const server = Bun.serve({
     return new Response(text, { status: res.status === 401 ? 503 : res.status, headers: { "content-type": "application/json" } });
   },
 });
+// The recorder's speech model; see speech/setup.ps1. Without it everything else works as before.
+// Made after the port is ours: it ends the speech process of a relay that was killed, not of one that is running.
+const speech = new Speech(env.SPEECH_COMMAND ? { server: env.SPEECH_COMMAND.split("|"), files: [] } : real(`${here}speech`));
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => { speech.unload(); process.exit(0); });
 console.log(`CanDo relay on http://${server.hostname}:${server.port} (cap ${CAP} tokens/day)`);
