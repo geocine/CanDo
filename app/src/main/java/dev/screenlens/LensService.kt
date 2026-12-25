@@ -43,6 +43,7 @@ class LensService : AccessibilityService() {
     private lateinit var wm: WindowManager
     private var bubble: Bubble? = null
     private var overlay: Overlay? = null
+    private var caption: Caption? = null
     private var live = false
     @Volatile private var generation = 0
     private var firstChange = 0L
@@ -93,8 +94,8 @@ class LensService : AccessibilityService() {
     }
 
     /** While the phone is turning, Android may still give the old size, so look once more when it has settled. */
-    private fun turned() { bubble?.place(); main.removeCallbacks(settled); main.postDelayed(settled, 600) }
-    private val settled = Runnable { bubble?.place() }
+    private fun turned() { bubble?.place(); caption?.place(); main.removeCallbacks(settled); main.postDelayed(settled, 600) }
+    private val settled = Runnable { bubble?.place(); caption?.place() }
     override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); turned() }
 
     private val screenSize = object : DisplayManager.DisplayListener {
@@ -117,6 +118,7 @@ class LensService : AccessibilityService() {
         getSystemService(DisplayManager::class.java).registerDisplayListener(screenSize, main)
         locked = isLocked()
         if (locked) main.postDelayed(unlocked, 1000)
+        caption = Caption(this, wm) { w, h -> params(w, h, 0) }
         addBubble()
     }
 
@@ -135,6 +137,7 @@ class LensService : AccessibilityService() {
         runCatching { unregisterReceiver(screenState) }
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(screenSize)
         clearOverlay()
+        caption?.close(); caption = null
         bubble?.let { runCatching { wm.removeView(it) } }
         bubble = null
     }
@@ -266,7 +269,7 @@ class LensService : AccessibilityService() {
         if (!old) takeScreenshotOfWindow(window!!.id, Lens.grab, callback(done)) // does not include our own labels
         else {
             clearOverlay()
-            bubble?.visibility = View.INVISIBLE
+            bubble?.visibility = View.INVISIBLE; caption?.show(false)
             main.postDelayed({
                 takeScreenshot(Display.DEFAULT_DISPLAY, Lens.grab, callback { b, e -> showBubble(!Front.showing); done(b, e) })
             }, 100)
@@ -317,7 +320,7 @@ class LensService : AccessibilityService() {
     private fun capture(attempt: Int = 0) {
         generation++ // live work must not hold this up
         clearOverlay()
-        bubble?.visibility = View.INVISIBLE
+        bubble?.visibility = View.INVISIBLE; caption?.show(false)
         // Give the compositor time to drop the bubble before the picture is taken.
         main.postDelayed({
             takeScreenshot(Display.DEFAULT_DISPLAY, Lens.grab, callback { b, error ->
@@ -435,7 +438,7 @@ class LensService : AccessibilityService() {
     }
 
     fun showBubble(on: Boolean) { if (!on && live) clearOverlay() // labels for the app behind do not belong on our own page
-        bubble?.visibility = if (on && !locked) View.VISIBLE else View.INVISIBLE }
+        bubble?.visibility = if (on && !locked) View.VISIBLE else View.INVISIBLE; caption?.show(on && !locked) }
 
     fun forget() { revision++; frames.clear() }
     fun renamed(zh: String, en: String) = frames.renamed(zh, en)
@@ -462,7 +465,7 @@ class LensService : AccessibilityService() {
     private fun addBubble() {
         val size = (50 * resources.displayMetrics.density).toInt()
         val p = params(size, size, 0)
-        bubble = Bubble(p).also { it.settle(); wm.addView(it, p) }
+        bubble = Bubble(p).also { it.settle(); runCatching { wm.addView(it, p) } } // Android may have ended this connection already; the next one adds it again
         showBubble(!Front.showing)
     }
 

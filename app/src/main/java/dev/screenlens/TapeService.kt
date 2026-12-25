@@ -11,10 +11,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.IBinder
 import android.os.PowerManager
 import java.time.LocalTime
@@ -22,7 +26,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * Makes a recording. It goes on with the screen off and needs nothing else to work: no internet, no home PC, no AI.
- * The sound is saved as it came from the microphone; nothing here cleans it, because that cannot be undone.
+ * It hears the microphone, or what this phone is playing, as far as the app that plays it allows that.
+ * The sound is saved as it came; nothing here cleans it, because that cannot be undone.
  */
 class TapeService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
@@ -31,23 +36,33 @@ class TapeService : Service() {
         when (i?.action) {
             STOP -> if (now != null) stop() else stopSelf(startId)
             PAUSE -> if (now != null) { paused = !paused; show(); tell() } else stopSelf(startId)
-            else -> if (now == null) begin(i?.getBooleanExtra("live", false) == true)
+            else -> if (now == null) begin(i?.getBooleanExtra("live", false) == true, @Suppress("DEPRECATION") i?.getParcelableExtra<Intent>("consent"))
         }
         return START_NOT_STICKY
     }
 
-    private fun begin(live: Boolean) {
+    /** [consent]: what Android gave when the reader allowed the sound of this phone. Without it, the microphone. */
+    private fun begin(live: Boolean, consent: Intent?) {
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("tape", "Recording", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
-        try { startForeground(1, notice(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) } catch (e: Exception) { trouble = "Android did not allow the microphone. Open this page and try again."; tell(); quit(); return }
-        val id = Lens.tapes.start("Recording at " + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))
+        trouble = ""; paused = false; over = false; ms = 0; level = 0f; inside = consent != null
+        var source: MediaProjection? = null
+        try {
+            if (consent == null) startForeground(1, notice(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            else {
+                startForeground(1, notice(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) // before the next line, or Android refuses it
+                source = getSystemService(MediaProjectionManager::class.java).getMediaProjection(android.app.Activity.RESULT_OK, consent)!!
+                source.registerCallback(object : MediaProjection.Callback() { override fun onStop() { if (now != null && !over) { trouble = "Android stopped sharing the sound. What was recorded is saved."; over = true } } }, Lens.main)
+            }
+        } catch (e: Exception) { runCatching { source?.stop() }; trouble = if (consent == null) "Android did not allow the microphone. Open this page and try again." else "Android did not allow the phone’s sound. Try again."; tell(); quit(); return }
+        val id = Lens.tapes.start((if (inside) "Phone sound at " else "Recording at ") + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))
         if (live) Lens.tapes.want(id, true)
-        trouble = ""; paused = false; over = false; ms = 0; level = 0f; now = id
-        Thread({ run(id) }, "tape").start()
+        now = id
+        Thread({ run(id, source, live) }, "tape").start()
         tell()
     }
 
     @Suppress("MissingPermission") // asked for in begin
-    private fun run(id: Long) {
+    private fun run(id: Long, source: MediaProjection?, live: Boolean) {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
         val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cando:tape").apply { setReferenceCounted(false); acquire(12 * 3_600_000L) }
         val audio = getSystemService(AudioManager::class.java)
@@ -58,10 +73,12 @@ class TapeService : Service() {
         try {
             // Flat sound at a known level and without noise removal: what speech models are trained on.
             val room = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE * 2) // a second, for when the phone is busy
-            mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, room)
+            mic = if (source == null) AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, room)
+            else AudioRecord.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(room)
+                .setAudioPlaybackCaptureConfig(AudioPlaybackCaptureConfiguration.Builder(source).addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).excludeUid(applicationInfo.uid).build()).build()
             check(mic.state == AudioRecord.STATE_INITIALIZED)
-            chain = Chain(id); val pcm = ShortArray(Chain.BLOCK)
-            audio.registerAudioRecordingCallback(watch, Lens.main)
+            chain = Chain(id, quick = source != null && live); val pcm = ShortArray(Chain.BLOCK); val hush = TapeLogic.Hush(); var closed = false
+            if (source == null) audio.registerAudioRecordingCallback(watch, Lens.main)
             mic.startRecording(); check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             var step = 0
             while (!over) {
@@ -70,6 +87,7 @@ class TapeService : Service() {
                 var n = 0
                 while (n < pcm.size) { val r = mic.read(pcm, n, pcm.size - n); check(r > 0); n += r }
                 chain.feed(pcm); level = chain.level; speaking = chain.speaking
+                if (source != null) { val c = hush.hear(chain.level) { audio.isMusicActive }; if (c != closed) { closed = c; say(if (c) SHUT else "") } }
                 step++; ms = step * Cuts.MS.toLong()
                 if (step % 300 == 0) { // about every ten seconds
                     if (filesDir.usableSpace < 200_000_000) { say("The phone is nearly full, so the recording was stopped and saved."); break }
@@ -77,10 +95,10 @@ class TapeService : Service() {
                 }
             }
         } catch (e: Exception) {
-            if (trouble.isEmpty()) trouble = if (ms == 0L) "The microphone could not be used. Close other apps that record." else "The recording stopped early. What was recorded is saved."
+            if (trouble.isEmpty()) trouble = if (ms == 0L && source != null) "The phone’s sound could not be recorded. Try again, or use the microphone." else if (ms == 0L) "The microphone could not be used. Close other apps that record." else "The recording stopped early. What was recorded is saved."
         } finally {
-            audio.unregisterAudioRecordingCallback(watch)
-            runCatching { mic?.stop() }; mic?.release()
+            if (source == null) audio.unregisterAudioRecordingCallback(watch)
+            runCatching { mic?.stop() }; mic?.release(); over = true; runCatching { source?.stop() }
             runCatching { chain?.close() } // also after a failure: what was being said is still a sentence
             speaking = false; level = 0f
             runCatching { Lens.tapes.finish(id) }
@@ -96,7 +114,7 @@ class TapeService : Service() {
     private fun show() = getSystemService(NotificationManager::class.java).notify(1, notice())
     private fun notice(): Notification {
         fun act(a: String, n: Int) = PendingIntent.getService(this, n, Intent(this, TapeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, "tape").setSmallIcon(R.drawable.ic_mic).setContentTitle(if (paused) "Recording paused" else "Recording").setContentText("Touch to open CanDo")
+        return Notification.Builder(this, "tape").setSmallIcon(if (inside) R.drawable.ic_sound else R.drawable.ic_mic).setContentTitle(if (paused) "Recording paused" else if (inside) "Recording this phone’s sound" else "Recording").setContentText("Touch to open CanDo")
             .setOngoing(true).setUsesChronometer(!paused).setWhen(System.currentTimeMillis() - ms).setCategory(Notification.CATEGORY_SERVICE).setColor(Ui.CORAL)
             .apply { if (android.os.Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, RecordActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
@@ -113,24 +131,27 @@ class TapeService : Service() {
         @Volatile var level = 0f; private set
         @Volatile var speaking = false; private set
         @Volatile var paused = false; private set
+        /** It hears this phone, not the microphone. */
+        @Volatile var inside = false; private set
         @Volatile var trouble = ""
+        const val SHUT = "Only silence comes through. The video is muted, or this app does not let its sound be recorded. Then try the microphone, with the speaker on."
         @Volatile private var over = false
         val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
         private fun tell() = watchers.forEach { it() }
 
         /** Only from a page that is showing: Android allows the microphone to nobody else. */
-        fun start(c: Context, live: Boolean) = c.startForegroundService(Intent(c, TapeService::class.java).putExtra("live", live))
+        fun start(c: Context, live: Boolean, consent: Intent? = null) = c.startForegroundService(Intent(c, TapeService::class.java).putExtra("live", live).putExtra("consent", consent))
         fun pause(c: Context) { if (now != null) c.startService(Intent(c, TapeService::class.java).setAction(PAUSE)) }
         fun stop() { over = true }
     }
 }
 
 /** Everything that happens to sound on its way into a recording. */
-class Chain(private val id: Long) {
+class Chain(private val id: Long, quick: Boolean = false) {
     private val desk = java.util.concurrent.Executors.newSingleThreadExecutor() // writing to disk can take a moment, and the microphone does not wait
     private val big = Aac(Lens.tapes.raw(id), Tapes.RATE, 96_000, desk); private val small = try { Aac(Lens.tapes.small(id), Tapes.RATE / 3, 32_000, desk) } catch (e: Exception) { big.close(); throw e }
     private val ear = runCatching { Speech(Lens.speech) }.getOrNull() // the sound is saved with or without it
-    private val cuts = Cuts(); private val third = Third(); private val low = ShortArray(Speech.STEP)
+    private val cuts = Cuts(quick); private val third = Third(); private val low = ShortArray(Speech.STEP)
     var level = 0f; private set
     var speaking = false; private set
 

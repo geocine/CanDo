@@ -99,6 +99,17 @@ object TapeLogic {
         else -> null
     }
 
+    /** One line of English over another app. A doubt is one sign here: there is no room for its reason. */
+    fun caption(b: Bit) = (if (warning(b) != null) "⚠ " else "") + if (b.en == "…") b.text else b.en
+    /** How long to leave it up: long enough to read, and not over a scene it has nothing to do with. */
+    fun stay(s: String) = (2_500L + s.length * 70).coerceIn(5_000, 12_000)
+
+    /** Steps of nothing at all while something plays, after which the app is probably keeping its sound to itself. */
+    class Hush { private var n = 0
+        /** Every step. [playing] is asked only when it matters. */
+        fun hear(level: Float, playing: () -> Boolean): Boolean { if (level > 0f) { n = 0; return false }; n++; if (n >= LONG && (n - LONG) % 30 == 0 && !playing()) n = 0; return n >= LONG }
+        companion object { const val LONG = 250 } }
+
     /** The whole recording as text, for copying and for the AI. */
     fun script(bits: List<Bit>, english: Boolean = true) = bits.filter { it.text.isNotEmpty() }.joinToString("\n") { if (it.doubt == UNCLEAR) "[${time(it.a)}] (unclear)" else "[${time(it.a)}] ${it.text}" + if (english && it.en.isNotEmpty()) " = ${it.en}" else "" }
 }
@@ -108,6 +119,7 @@ class Scribe(private val ctx: Context) {
     private val tapes get() = Lens.tapes
     private val desk = Executors.newSingleThreadScheduledExecutor()
     private val lines = Executors.newFixedThreadPool(ATONCE)
+    private val quick = Executors.newSingleThreadExecutor() // the phone's translation does not wait for an answer of the AI
     private val words = Executors.newSingleThreadExecutor()
     private var wait = 0L
     private var next: java.util.concurrent.Future<*>? = null
@@ -117,7 +129,7 @@ class Scribe(private val ctx: Context) {
     private fun tell() = Lens.main.post { watchers.forEach { it() } }
 
     /** There may be something to do. */
-    fun kick() { desk.execute { next?.cancel(false); wait = 0; listen() }; words.execute(::translate) }
+    fun kick() { desk.execute { next?.cancel(false); wait = 0; listen() }; quick.execute(::translate) }
 
     private fun listen() {
         while (true) {
@@ -126,7 +138,7 @@ class Scribe(private val ctx: Context) {
             if (!Lens.home.works) Lens.home.look()
             if (!Lens.home.works) { trouble = why(); tell(); if (!alone(todo.first())) return if (Lens.home.state == Home.State.NONE || Lens.home.state == Home.State.OLD || Lens.home.refused) Unit else again() else continue } // not set up: waiting does not help
             val done = todo.mapIndexed { i, b -> lines.submit<HomeError?> { hear(b, if (i == 0) tapes.before(b, 1).firstOrNull()?.text.orEmpty() else "") } }.map { runCatching { it.get(100, TimeUnit.SECONDS) }.getOrElse { HomeError("The home PC took too long.", true) } }
-            tell(); words.execute(::translate)
+            tell(); quick.execute(::translate)
             val bad = done.firstOrNull { it != null }
             if (bad != null) { trouble = bad.message.orEmpty(); tell(); return again() }
             trouble = ""; wait = 0
@@ -164,6 +176,10 @@ class Scribe(private val ctx: Context) {
             tapes.translated(b, en.ifEmpty { "…" }, if (b.chinese) 0 else 1)
             tell()
         }
+        words.execute(::better)
+    }
+
+    private fun better() {
         // Then the AI, in blocks: it knows what was said before, and a block costs less than its lines one by one.
         // Asking for a recording in English is asking for this, so it does not follow the switch for talking.
         while (Lens.llm.ready) {

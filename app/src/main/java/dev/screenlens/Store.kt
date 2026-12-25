@@ -52,6 +52,10 @@ class Store(ctx: Context) {
     var placeNames: Boolean get() = prefs.getBoolean("names", false); set(v) = prefs.edit().putBoolean("names", v).apply()
     /** Recordings are turned into English while they are made. */
     var liveTape: Boolean get() = prefs.getBoolean("live", true); set(v) = prefs.edit().putBoolean("live", v).apply()
+    /** The recorder listens to what this phone plays, not to the microphone. */
+    var phoneSound: Boolean get() = prefs.getBoolean("inside", false); set(v) = prefs.edit().putBoolean("inside", v).apply()
+    /** How far above the bottom the English over other apps stands, as a share of the screen. */
+    var captionAt: Float get() = prefs.getFloat("caption", .14f); set(v) = prefs.edit().putFloat("caption", v).apply()
     /** The reader's own currency, the last bank rates as they came, when that was, and a rate they typed: "SGD=5.1". */
     var home: String get() = prefs.getString("home", "SGD")!!; set(v) = prefs.edit().putString("home", v).apply()
     var rates: String get() = prefs.getString("rates", "")!!; set(v) = prefs.edit().putString("rates", v).apply()

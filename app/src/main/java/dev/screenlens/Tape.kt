@@ -17,8 +17,10 @@ import java.nio.ByteBuffer
 /**
  * Cuts speech into sentences by its pauses. Pure, so it can be tested. Times are in steps of [Speech.STEP] samples (32 ms).
  * The longer somebody talks, the shorter a pause is enough, so a translation never waits long.
+ * [quick]: shorter pieces, for English over a video, where every second of waiting is one behind the picture.
  */
-class Cuts {
+class Cuts(quick: Boolean = false) {
+    private val soon = if (quick) 125 else 250; private val later = if (quick) 200 else 340; private val most = if (quick) 280 else MOST; private val pause = if (quick) 14 else 20
     data class Cut(val from: Int, val to: Int)
     private var at = -1; private var start = -1; private var spoke = 0; private var quiet = 0; private var free = 0; private var tail = false
     private val chances = ArrayList<Float>()
@@ -33,8 +35,8 @@ class Cuts {
         chances += p
         if (p > .35f) { spoke++; quiet = 0 } else quiet++
         val long = at - start + 1
-        if (quiet >= (if (long < 250) 20 else if (long < 340) 10 else 5)) return close(at - quiet + 1 + minOf(quiet, AFTER))
-        if (long < MOST) return null
+        if (quiet >= (if (long < soon) pause else if (long < later) 10 else 5)) return close(at - quiet + 1 + minOf(quiet, AFTER))
+        if (long < most) return null
         // No pause at all: cut where it was quietest, and go on from there, so nothing is lost and nothing is said twice.
         val low = (long - 125 until long - 2).minBy { chances[it - 1] + chances[it] + chances[it + 1] }
         val cut = Cut(start, start + low)
@@ -227,12 +229,14 @@ class Tapes(private val ctx: Context) {
     private fun tapes(where: String) = db.readableDatabase.rawQuery("SELECT id,at,name,ms,open,want,gist FROM tape $where", null).use { c -> buildList { while (c.moveToNext()) add(Tape(c.getLong(0), c.getLong(1), c.getString(2), c.getLong(3), c.getInt(4) == 1, c.getInt(5) == 1, c.getString(6))) } }
 
     fun bits(tape: Long) = read("WHERE tape=$tape ORDER BY a")
+    /** The newest sentences there is English for, oldest first. */
+    fun newest(tape: Long, most: Int) = read("WHERE tape=$tape AND state=${Bit.HEARD} AND en<>'' ORDER BY a DESC LIMIT $most").reversed()
     fun bit(id: Long) = read("WHERE id=$id").firstOrNull()
     /** Next to turn into text: the recording being made first, then the newest. */
     fun waiting(most: Int) = read("WHERE state=${Bit.WAITING} AND tape IN (SELECT id FROM tape WHERE want=1) ORDER BY tape DESC, a LIMIT $most")
     fun count(tape: Long, state: Int) = db.readableDatabase.rawQuery("SELECT COUNT(*) FROM bit WHERE tape=$tape AND state=$state", null).use { it.moveToFirst(); it.getInt(0) }
-    /** In words, but not translated yet: at all, or not by the AI. */
-    fun untranslated(most: Int, ai: Boolean) = read("WHERE state=${Bit.HEARD} AND tape IN (SELECT id FROM tape WHERE want=1) AND " + (if (ai) "ai=0" else "en=''") + " AND doubt<>'${TapeLogic.UNCLEAR}'" + " ORDER BY tape DESC, a LIMIT $most")
+    /** In words, but not translated yet: at all, or not by the AI, which comes second. */
+    fun untranslated(most: Int, ai: Boolean) = read("WHERE state=${Bit.HEARD} AND tape IN (SELECT id FROM tape WHERE want=1) AND " + (if (ai) "ai=0 AND en<>''" else "en=''") + " AND doubt<>'${TapeLogic.UNCLEAR}'" + " ORDER BY tape DESC, a LIMIT $most")
     fun before(b: Bit, most: Int) = read("WHERE tape=${b.tape} AND a<${b.a} AND state=${Bit.HEARD} ORDER BY a DESC LIMIT $most").reversed()
     private fun read(where: String) = db.readableDatabase.rawQuery("SELECT id,tape,a,b,state,text,en,lang,heardby,ai,doubt FROM bit $where", null).use { c ->
         buildList { while (c.moveToNext()) add(Bit(c.getLong(0), c.getLong(1), c.getLong(2), c.getLong(3), c.getInt(4), c.getString(5), c.getString(6), c.getString(7), c.getInt(8), c.getInt(9) != 0, c.getString(10))) }

@@ -82,4 +82,28 @@ class TapeTest {
         assertEquals("[1:05] 不要走北门 = Don't take the north gate", TapeLogic.script(listOf(b("不要走北门", "Don't take the north gate"))))
         assertEquals("1:01:05", TapeLogic.time(3_665_000))
     }
+
+    @Test fun `for a video, pieces are shorter and still lose nothing`() {
+        val r = Random(5); val p = List(4000) { .6f + r.nextFloat() * .4f }; val c = Cuts(quick = true)
+        val all = p.mapNotNull { c.hear(it) } + listOfNotNull(c.end())
+        assertEquals(0, all.first().from); assertEquals(4000, all.last().to)
+        all.zipWithNext { a, b -> assertEquals(a.to, b.from) }
+        assertTrue(all.all { (it.to - it.from) * Cuts.MS <= 9_000 })
+    }
+
+    @Test fun `only silence while something plays means the app keeps its sound to itself`() {
+        val h = TapeLogic.Hush()
+        assertFalse((1 until TapeLogic.Hush.LONG).any { h.hear(0f) { true } }) // a quiet scene
+        assertTrue((1..40).any { h.hear(0f) { true } })
+        assertFalse(h.hear(.01f) { true }) // there it is
+        assertFalse((1..2000).count { h.hear(0f) { false } } > 0) // paused: nothing is wrong
+    }
+
+    @Test fun `a line over a video shows a doubt, and Chinese when there is no English`() {
+        fun b(zh: String, en: String, doubt: String = "") = Bit(1, 1, 0, 1, Bit.HEARD, zh, en, "zh", Bit.HOME, false, doubt)
+        assertEquals("Hello", TapeLogic.caption(b("你好", "Hello")))
+        assertEquals("⚠ 30 yuan", TapeLogic.caption(b("四十块", "30 yuan")))
+        assertEquals("你好", TapeLogic.caption(b("你好", "…")))
+        assertEquals(5_000L, TapeLogic.stay("Hi")); assertEquals(12_000L, TapeLogic.stay("a".repeat(500)))
+    }
 }

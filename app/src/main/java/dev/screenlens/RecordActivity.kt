@@ -29,7 +29,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Records what is said around you. Translates it while it is said, or later. */
+/** Records what is said around you, or in a video on this phone. Translates it while it is said, or later. */
 class RecordActivity : androidx.activity.ComponentActivity() {
     private val ui by lazy { Ui(this) }
     private lateinit var title: TextView
@@ -48,7 +48,13 @@ class RecordActivity : androidx.activity.ComponentActivity() {
     private var tick: (() -> Unit)? = null
     private val pulse = object : Runnable { override fun run() { tick?.invoke(); scroll.postDelayed(this, 60) } }
     private val ask = object : Runnable { override fun run() { Lens.net.execute { Lens.home.look() }; scroll.postDelayed(this, if (Lens.home.state == Home.State.LOADING) 1_500 else 20_000) } }
-    private val pick = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { if (it != null) take(it) }
+    private val allow = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        val d = r.data
+        if (r.resultCode == RESULT_OK && d != null) go(d) else Toast.makeText(this, "Android has to allow it each time. Nothing was recorded.", Toast.LENGTH_LONG).show()
+    }
+    private val pick = registerForActivityResult(object : androidx.activity.result.contract.ActivityResultContracts.GetContent() {
+        override fun createIntent(context: Context, input: String) = super.createIntent(context, input).putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+    }) { if (it != null) take(it) }
     private var taking = ""
     private val changed = { if (!isDestroyed) refresh() }
     private val pcChanged = { if (!isDestroyed) paintPc() }
@@ -131,7 +137,7 @@ class RecordActivity : androidx.activity.ComponentActivity() {
 
     private fun list(all: List<Triple<Tape, Int, Int>>) {
         title.text = "Recorder"; edit.visibility = View.GONE; bin.visibility = View.GONE; pc.visibility = View.VISIBLE; status.text = taking.ifEmpty { TapeService.trouble }; status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
-        if (!fresh("list $all ${Lens.store.liveTape}")) return
+        if (!fresh("list $all ${Lens.store.liveTape} ${Lens.store.phoneSound}")) return
         with(ui) {
             if (all.isEmpty()) {
                 rows.gravity = Gravity.CENTER_VERTICAL
@@ -152,10 +158,11 @@ class RecordActivity : androidx.activity.ComponentActivity() {
                 }
             }
             // The one thing to do here.
+            bar.put(sources())
             bar.put(liveRow(null))
             bar.put(row(), 12).apply {
-                addView(big("Start recording", R.drawable.ic_mic, Ui.ACCENT) { begin() }, LinearLayout.LayoutParams(0, dp(72), 1f))
-                addView(icon(R.drawable.ic_folder, "Open a sound file") { pick.launch("audio/*") }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { marginStart = dp(12) })
+                addView(big("Start recording", if (Lens.store.phoneSound) R.drawable.ic_sound else R.drawable.ic_mic, Ui.ACCENT) { begin() }, LinearLayout.LayoutParams(0, dp(72), 1f))
+                addView(icon(R.drawable.ic_folder, "Open a sound or video file") { pick.launch("*/*") }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { marginStart = dp(12) })
             }
         }
     }
@@ -167,7 +174,7 @@ class RecordActivity : androidx.activity.ComponentActivity() {
         pc.visibility = if (on || left > 0) View.VISIBLE else View.GONE // nothing more is asked of it here
         if (left > 0) edit.visibility = View.GONE // room for the name
         status.text = listOf(TapeService.trouble.takeIf { on }.orEmpty(), if (t.want && left > 0) Lens.scribe.trouble else "").firstOrNull { it.isNotEmpty() }
-            ?: if (t.open && !on) "Putting this recording back together…" else if (on) "Saved on this phone as you record." else "${date(t.at)} · ${TapeLogic.time(t.ms)}" + if (t.want && left > 0) " · $left parts to do" else ""
+            ?: if (t.open && !on) "Putting this recording back together…" else if (on && TapeService.inside) "Recording what this phone plays. Saved as it goes." else if (on) "Saved on this phone as you record." else "${date(t.at)} · ${TapeLogic.time(t.ms)}" + if (t.want && left > 0) " · $left parts to do" else ""
         status.visibility = View.VISIBLE
         status.setTextColor(if (on && TapeService.trouble.isNotEmpty()) Ui.WARN else Ui.MUTED)
         val done = !on && !t.open
@@ -181,10 +188,13 @@ class RecordActivity : androidx.activity.ComponentActivity() {
             } else if (had.first != b) { had.second.show(b); shown[b.id] = b to had.second }
         }
         for (id in shown.keys - lines.map { it.id }.toSet()) shown.remove(id)?.let { rows.removeView(it.second.view) }
-        gist?.show(t, bits); hint?.apply { text = if (lines.isNotEmpty()) "" else if (on && t.want) "Listening. Each sentence appears here a moment after it is said." else if (on) "Recording only. Turn on English to read it now, or translate it later." else if (bits.isEmpty()) "No speech was found in this recording." else ""; visibility = if (text.isEmpty()) View.GONE else View.VISIBLE }
+        gist?.show(t, bits); hint?.apply { text = if (lines.isNotEmpty()) "" else if (on && TapeService.inside) inside(t.want) else if (on && t.want) "Listening. Each sentence appears here a moment after it is said." else if (on) "Recording only. Turn on English to read it now, or translate it later." else if (bits.isEmpty()) "No speech was found in this recording." else ""; visibility = if (text.isEmpty()) View.GONE else View.VISIBLE }
         translate?.visibility = if (!t.want && left > 0) View.VISIBLE else View.GONE
         if (on && near) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
+
+    private fun inside(live: Boolean) = if (!live) "Now play the video. Stop here or in the notification, then translate it." else if (LensService.instance != null) "Now play the video. The English appears over it, a few seconds behind. Drag it up or down; touch it to come back here."
+        else "Now play the video. To see the English over it, turn on the CanDo bubble in Settings. Without it, the English is only here."
 
     private var hint: TextView? = null
     private var gist: Gist? = null
@@ -308,11 +318,26 @@ class RecordActivity : androidx.activity.ComponentActivity() {
         if (t != null) Lens.work.execute { Lens.tapes.want(t.id, on && !Lens.store.phoneOnly); if (on) { Lens.scribe.kick(); Lens.net.execute { Lens.home.load(true) } }; runOnUiThread(::refresh) }
     }
 
+    /** What to listen to. */
+    private fun sources() = with(ui) {
+        fun one(s: String, res: Int, inside: Boolean) = button("") { Lens.store.phoneSound = inside; refresh() }.apply {
+            val on = Lens.store.phoneSound == inside; isSelected = on; minHeight = dp(52)
+            paint(this, if (on) Ui.RAISED else Ui.PANEL, 12, if (on) Ui.ACCENT else Ui.LINE); if (!on) setTextColor(Ui.MUTED); words(this, s, res)
+        }
+        two(one("Around me", R.drawable.ic_mic, false), one("Phone sound", R.drawable.ic_sound, true))
+    }
+
     private fun begin() {
         val need = buildList { add(Manifest.permission.RECORD_AUDIO); if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS) }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (Manifest.permission.RECORD_AUDIO in need) { requestPermissions(need.toTypedArray(), 9); return }
         scroll.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        TapeService.start(this, Lens.store.liveTape && !Lens.store.phoneOnly)
+        if (!Lens.store.phoneSound) return go(null)
+        val m = getSystemService(android.media.projection.MediaProjectionManager::class.java)
+        // The whole phone: with one app chosen, nothing else could be heard.
+        allow.launch(if (Build.VERSION.SDK_INT >= 34) m.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()) else m.createScreenCaptureIntent())
+    }
+    private fun go(consent: Intent?) {
+        TapeService.start(this, Lens.store.liveTape && !Lens.store.phoneOnly, consent)
         if (Lens.store.liveTape) Lens.net.execute { Lens.home.load(true) }
     }
 

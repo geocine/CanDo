@@ -13,7 +13,8 @@
 - **Menus and signs:** photograph a menu for dishes, prices and what the restaurant marks as popular, then show the waiter an order card in Chinese
 - **Chat replies:** in WhatsApp, WeChat and others, say or type what you want in English, or ask for suggestions, then copy the Chinese and paste it
 - **Talk:** speak English, they hear Chinese, and back again. Online, AI words it the way a local would. Without internet, the phone does it
-- **Recorder:** record a guide or an announcement, or open a voice message, and read it in English while they speak or later. Your home PC hears it, even on a noisy street
+- **Recorder:** record a guide or an announcement, or open a voice message or a video, and read it in English while they speak or later. Your home PC hears it, even on a noisy street
+- **English over videos:** choose **Phone sound** in the recorder and play a video in another app. The English appears over it about 3 seconds after each sentence, or translate it all later. Android asks each time, and some apps do not let their sound be recorded
 - **My trip:** when you turn it on, it remembers everything you translate, so you can ask "which hotel had breakfast?" days later
 - **Places:** see where you are as a Chinese address and copy it into Amap or show it to a driver. If you turn it on, it also keeps a diary of where you stopped
 - **Text and screenshots:** pick a saved screenshot, even a long scrolling one, or paste, share or select text in another app

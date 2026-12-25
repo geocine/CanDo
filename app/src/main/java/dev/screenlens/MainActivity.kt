@@ -49,7 +49,7 @@ class MainActivity : Activity() {
         }
         fun two(a: View, b: View) = page.put(ui.two(a, b), 12)
         two(square(R.drawable.ic_camera, "Camera", "Menus and signs") { go(CameraActivity::class.java) },
-            square(R.drawable.ic_mic, "Record", "Guides, announcements") { go(RecordActivity::class.java) }.also { record = it.getChildAt(2) as TextView })
+            square(R.drawable.ic_mic, "Record", "Guides, videos") { go(RecordActivity::class.java) }.also { record = it.getChildAt(2) as TextView })
         two(square(R.drawable.ic_text, "Text", "Type, paste, screenshots") { go(PasteActivity::class.java) },
             square(R.drawable.ic_trip, "My trip", "Ask about what you saw") { go(TripActivity::class.java) })
         two(square(R.drawable.ic_people, "Phrases", "Ready to show and say") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) },
@@ -90,7 +90,7 @@ class MainActivity : Activity() {
         bubble.text = if (on) "●  Bubble is on" else "○  Bubble is off"; bubble.setTextColor(if (on) Ui.GOOD else Ui.INK)
         bubbleHow.text = if (on) "Tap it in any app to read the screen in English. Hold it for live labels." else "Turn it on to read any app in English."
         val live = TapeService.now != null
-        record.text = if (live) "● Recording now" else "Guides, announcements"; record.setTextColor(if (live) Ui.CORAL else Ui.MUTED)
+        record.text = if (live) "● Recording now" else "Guides, videos"; record.setTextColor(if (live) Ui.CORAL else Ui.MUTED)
         if (ears.possible) ears.installed { check(on, it) } else check(on, emptyList())
     }
     override fun onStop() { super.onStop(); ears.close() }
