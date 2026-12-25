@@ -7,14 +7,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.RectF
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -73,7 +76,29 @@ class LensService : AccessibilityService() {
             // Unlocking says so itself; the lock may still be closing at that moment.
             locked = i.action != Intent.ACTION_USER_PRESENT && isLocked()
             showBubble(!Front.showing)
+            main.removeCallbacks(unlocked)
+            if (locked && i.action != Intent.ACTION_SCREEN_OFF) main.postDelayed(unlocked, 1000)
         }
+    }
+
+    /** A quick fingerprint can announce the unlock before the screen turning on, so while the lock shows, look again. */
+    private val unlocked: Runnable = object : Runnable {
+        override fun run() {
+            if (!getSystemService(PowerManager::class.java).isInteractive) return // turning the screen on starts this again
+            locked = isLocked()
+            if (locked) main.postDelayed(this, 1000) else showBubble(!Front.showing)
+        }
+    }
+
+    /** While the phone is turning, Android may still give the old size, so look once more when it has settled. */
+    private fun turned() { bubble?.place(); main.removeCallbacks(settled); main.postDelayed(settled, 600) }
+    private val settled = Runnable { bubble?.place() }
+    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); turned() }
+
+    private val screenSize = object : DisplayManager.DisplayListener {
+        override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) turned() }
+        override fun onDisplayAdded(id: Int) = Unit
+        override fun onDisplayRemoved(id: Int) = Unit
     }
 
     /** The button is not drawn on the lock screen or the always-on display. */
@@ -84,9 +109,12 @@ class LensService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        setLive(false); release() // Android can connect the same service twice
         wm = getSystemService(WindowManager::class.java)
         registerReceiver(screenState, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) })
+        getSystemService(DisplayManager::class.java).registerDisplayListener(screenSize, main)
         locked = isLocked()
+        if (locked) main.postDelayed(unlocked, 1000)
         addBubble()
     }
 
@@ -97,10 +125,16 @@ class LensService : AccessibilityService() {
         tree.shutdown()
         live = false; generation++
         main.removeCallbacksAndMessages(null)
+        release()
+        super.onDestroy()
+    }
+
+    private fun release() {
         runCatching { unregisterReceiver(screenState) }
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(screenSize)
         clearOverlay()
         bubble?.let { runCatching { wm.removeView(it) } }
-        super.onDestroy()
+        bubble = null
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
@@ -303,9 +337,10 @@ class LensService : AccessibilityService() {
 
     private fun callback(done: (Bitmap?, Int) -> Unit) = object : TakeScreenshotCallback {
         override fun onSuccess(r: ScreenshotResult) {
-            val b = r.hardwareBuffer.use { buf ->
+            // Whoever asked must always hear back: they may have hidden the bubble for this.
+            val b = try { r.hardwareBuffer.use { buf ->
                 Bitmap.wrapHardwareBuffer(buf, r.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
-            }
+            } } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
             main.post { done(b, 0) }
         }
         override fun onFailure(code: Int) { main.post { done(null, code) } }
@@ -420,10 +455,9 @@ class LensService : AccessibilityService() {
     }
 
     private fun addBubble() {
-        val d = resources.displayMetrics
-        val size = (50 * d.density).toInt()
-        val p = params(size, size, 0).apply { x = d.widthPixels - size - 8; y = d.heightPixels / 3 }
-        bubble = Bubble(p).also { wm.addView(it, p) }
+        val size = (50 * resources.displayMetrics.density).toInt()
+        val p = params(size, size, 0)
+        bubble = Bubble(p).also { it.settle(); wm.addView(it, p) }
         showBubble(!Front.showing)
     }
 
@@ -442,6 +476,23 @@ class LensService : AccessibilityService() {
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             setLive(!live)
             toast(if (live) "Live labels on. Hold the bubble to stop." else "Live labels off")
+        }
+
+        // Where it rests, as a share of the room there is. In pixels it would fall outside the screen when the phone is turned.
+        private var restX = .99f; private var restY = .35f
+
+        private var room = Point()
+
+        private fun measure() = Point().also { @Suppress("DEPRECATION") getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(it); it.offset(-p.width, -p.height) }
+        fun settle() { room = measure(); p.x = (room.x * restX).toInt(); p.y = (room.y * restY).toInt() }
+
+        /** The display also reports changes of brightness or refresh rate, which must not disturb a drag. */
+        fun place() { if (measure() != room) { settle(); if (isAttachedToWindow) wm.updateViewLayout(this, p) } }
+
+        private fun move(x: Int, y: Int) {
+            p.x = x.coerceIn(0, room.x); p.y = y.coerceIn(0, room.y)
+            restX = p.x / room.x.toFloat(); restY = p.y / room.y.toFloat()
+            wm.updateViewLayout(this, p)
         }
 
         init { contentDescription = getString(R.string.app_name) + ": tap to translate, hold for live labels" }
@@ -474,8 +525,7 @@ class LensService : AccessibilityService() {
                 MotionEvent.ACTION_MOVE -> {
                     if (!dragging && hypot(e.rawX - downX, e.rawY - downY) > slop) { dragging = true; removeCallbacks(hold) }
                     if (dragging && !held) {
-                        p.x = startX + (e.rawX - downX).toInt(); p.y = startY + (e.rawY - downY).toInt()
-                        wm.updateViewLayout(this, p)
+                        move(startX + (e.rawX - downX).toInt(), startY + (e.rawY - downY).toInt())
                     }
                 }
                 MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (!dragging && !held) capture() }
