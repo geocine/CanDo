@@ -15,6 +15,7 @@
 - **Talk:** speak English, they hear Chinese, and back again. Online, AI words it the way a local would. Without internet, the phone does it
 - **Recorder:** record a guide or an announcement, or open a voice message, and read it in English while they speak or later. Your home PC hears it, even on a noisy street
 - **My trip:** when you turn it on, it remembers everything you translate, so you can ask "which hotel had breakfast?" days later
+- **Places:** see where you are as a Chinese address and copy it into Amap or show it to a driver. If you turn it on, it also keeps a diary of where you stopped
 - **Text and screenshots:** pick a saved screenshot, even a long scrolling one, or paste, share or select text in another app
 - **Emergency:** police, ambulance and fire numbers, ready-made Chinese sentences and a card for your hotel address, without internet
 - **Easy to read:** zoom, larger text, labels you can drag out of the way
@@ -51,13 +52,16 @@ The recorder needs speech recognition on that PC: an NVIDIA card with 5 GB free,
 | Better translation | Lines the phone was unsure of, once each | 200 |
 | Recorder, with **Live translation** on or when you press **Translate** | The sound to your home PC only, its text to the AI | 50 per sentence |
 | My trip | Your question and the notes that fit it | 500 to 1,500 |
+| Places, when you press **Where am I?** or turn on **Find addresses** | The position to Google, for its address. With **Find addresses** on, a question like "where did we eat?" also sends your saved places to the AI | 0 for the address, about 45 for each place sent with a question |
 | Ask a question | Screen text and positions | 800 to 1,400 |
 | Explain a menu | Menu text and positions | 1,200 for 14 dishes |
 | Look at picture | The above and a small crop | 1,150 |
 
 Phone, ID, card and passport numbers and one-time codes are hidden first where the app recognises them. **Names, addresses and chat text are not.** Photos and screens stay in memory and are not saved.
 
-Kept on the phone only, until you delete it: translations, recordings and their text, and, when **Remember my trip** is on, the text of everything you translate. Settings shows how much space each takes. Turn on **Use only this AI** and nothing goes to an AI online.
+Kept on the phone only, until you delete it: translations, recordings and their text, and, when **Remember my trip** is on, the text of everything you translate, and your places when you turn on **Track where I stop** or **Add places to my notes**. Settings shows how much space each takes. Turn on **Use only this AI** and nothing goes to an AI online.
+
+Tracking asks for a position every few minutes while you move and rests while you stay somewhere, so it needs no satellites all day. Android stops it after a restart of the phone: open CanDo once to go on. Times it missed are shown as not tracked.
 
 Check prices before you pay: a "?" means the app is not sure which dish a price belongs to, and live labels on a moving banner can be one slide behind.
 

@@ -162,7 +162,7 @@ class SettingsActivity : Activity() {
                 put(text("What was translated once is kept, so it shows at once next time, works offline and costs nothing.", 15f, Ui.MUTED), 6)
                 space = put(text(""), 12)
                 clear = put(button("Clear saved translations") { clear.isEnabled = false; Lens.work.execute { Lens.clearSaved(); runOnUiThread { showSpace() } } }, 16)
-                put(text("Delete your trip on the My trip page, and each recording on its own page.", 14f, Ui.MUTED))
+                put(text("Delete your trip on the My trip page, places on the Places page, and each recording on its own page.", 14f, Ui.MUTED))
             }
 
             part("Help")
@@ -185,7 +185,7 @@ class SettingsActivity : Activity() {
         val (n, kb) = Lens.store.cacheSize(); val (t, tkb) = Lens.trip.size(); val ai = Lens.brain.space() / 1024; val (r, bytes) = Lens.tapes.size(); val rkb = bytes / 1024
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
-            space.text = "Saved translations: ${size(kb)} (${count(n, "text")})\nMy trip: ${size(tkb)} (${count(t, "note")})\nRecordings: ${size(rkb)} (${count(r, "recording")})\nAI on this phone: ${if (ai == 0L) "not installed" else size(ai)}\nTotal: ${size(kb + tkb + rkb + ai)}"
+            space.text = "Saved translations: ${size(kb)} (${count(n, "text")})\nMy trip: ${size(tkb)} (${count(t, "note")}, ${count(Lens.places.count(), "place")})\nRecordings: ${size(rkb)} (${count(r, "recording")})\nAI on this phone: ${if (ai == 0L) "not installed" else size(ai)}\nTotal: ${size(kb + tkb + rkb + ai)}"
             clear.isEnabled = n > 0; clear.text = if (n > 0) "Clear saved translations (${size(kb)})" else "No saved translations"
         }
     }

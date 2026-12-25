@@ -298,6 +298,8 @@ class PhrasesActivity : Activity() {
                     Lens.store.stay = box.text.toString().trim()
                     if (Lens.store.stay.isEmpty()) box.requestFocus() else Big.open(this@PhrasesActivity, "请带我去这个地址：\n${Lens.store.stay}", "Please take me to this address")
                 }, 10)
+                fun hotel(use: (String) -> Unit) { val s = box.text.toString().trim(); if (s.isEmpty()) box.requestFocus() else use(s.replace(Regex("\\s+"), " ")) }
+                put(two(pictured("Copy", R.drawable.ic_copy) { hotel { Places.copy(this@PhrasesActivity, it) } }, pictured("Find in Amap", R.drawable.ic_trip) { hotel { Places.search(this@PhrasesActivity, it) } }), 10)
                 put(text("Kept on this phone only.", 14f, Ui.MUTED), 8)
                 stay = box
             }

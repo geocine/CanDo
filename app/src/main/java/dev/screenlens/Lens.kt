@@ -72,6 +72,7 @@ object Lens {
     lateinit var llm: Llm
     lateinit var trip: Trip
     lateinit var brain: Brain
+    lateinit var places: Places
     lateinit var tapes: Tapes
     lateinit var home: Home
     lateinit var scribe: Scribe
@@ -110,7 +111,7 @@ object Lens {
     fun init(ctx: Context) {
         app = ctx
         store = Store(ctx); val net = ctx.getSystemService(android.net.ConnectivityManager::class.java)
-        brain = Brain(ctx); llm = Llm(store, net, brain); trip = Trip(ctx)
+        brain = Brain(ctx); llm = Llm(store, net, brain); trip = Trip(ctx); places = Places(ctx) { trip.file }
         tapes = Tapes(ctx); home = Home(store, net); scribe = Scribe(ctx)
         val began = System.currentTimeMillis()
         Thread { runCatching { tapes.mend(began) }; scribe.kick() }.start()

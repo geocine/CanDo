@@ -25,7 +25,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /** One thing the reader looked at: a screen, a photo, or a question and its answer. */
-data class Seen(val id: Long, val at: Long, val app: String, val title: String, val body: String)
+data class Seen(val id: Long, val at: Long, val app: String, val title: String, val body: String, val place: Long = 0)
 
 /** Finding things again. Pure, so it can be tested. */
 object TripLogic {
@@ -105,10 +105,13 @@ object TripLogic {
 
 /** What the reader looked at on this trip. On this phone only, and only while they want it. */
 class Trip(ctx: Context) {
-    private val db = object : SQLiteOpenHelper(ctx, "trip.db", null, 1) {
-        override fun onCreate(d: SQLiteDatabase) = d.execSQL("CREATE TABLE seen(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, app TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)")
-        override fun onUpgrade(d: SQLiteDatabase, a: Int, b: Int) = Unit
+    private val db = object : SQLiteOpenHelper(ctx, "trip.db", null, 2) {
+        override fun onCreate(d: SQLiteDatabase) = d.execSQL("CREATE TABLE seen(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, app TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, place INTEGER NOT NULL DEFAULT 0)").also { places(d) }
+        override fun onUpgrade(d: SQLiteDatabase, a: Int, b: Int) { if (a < 2) { d.execSQL("ALTER TABLE seen ADD COLUMN place INTEGER NOT NULL DEFAULT 0"); places(d) } }
+        /** See [Places]. at and till: from when until when; kind: see [Place]. */
+        private fun places(d: SQLiteDatabase) = d.execSQL("CREATE TABLE place(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, till INTEGER NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, acc REAL NOT NULL, kind INTEGER NOT NULL, zh TEXT NOT NULL DEFAULT '', en TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', tries INTEGER NOT NULL DEFAULT 0, asked INTEGER NOT NULL DEFAULT 0)")
     }
+    internal val file: SQLiteDatabase get() = db.writableDatabase
     private val desk = Executors.newSingleThreadExecutor()
 
     /** [app] is the package, or "photo" or "picture". Everything is kept while this is on: that is what it is for. */
@@ -142,36 +145,48 @@ class Trip(ctx: Context) {
     fun asked(app: String, question: String, answer: String) = note("Question in ${name(app)}", question, answer.take(1500))
 
     private fun add(app: String, title: String, body: String) {
-        db.writableDatabase.insert("seen", null, ContentValues().apply { put("at", System.currentTimeMillis()); put("app", app); put("title", title); put("body", body) })
+        val id = db.writableDatabase.insert("seen", null, ContentValues().apply { put("at", System.currentTimeMillis()); put("app", app); put("title", title); put("body", body) })
         db.writableDatabase.execSQL("DELETE FROM seen WHERE id NOT IN (SELECT id FROM seen ORDER BY id DESC LIMIT 3000)")
+        if (id > 0) Lens.places.pin(id)
     }
 
-    private fun rows(where: String, vararg a: String): List<Seen> = db.readableDatabase.rawQuery("SELECT id, at, app, title, body FROM seen $where", a).use { c ->
-        buildList { while (c.moveToNext()) add(Seen(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4))) }
+    private fun rows(where: String, vararg a: String): List<Seen> = db.readableDatabase.rawQuery("SELECT id, at, app, title, body, place FROM seen $where", a).use { c ->
+        buildList { while (c.moveToNext()) add(Seen(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4), c.getLong(5))) }
     }
 
     fun all() = rows("ORDER BY at DESC")
+    fun at(place: Long) = rows("WHERE place=? ORDER BY at DESC LIMIT 30", "$place")
     fun delete(id: Long) { db.writableDatabase.delete("seen", "id=?", arrayOf("$id")) }
     /** In turn with what is still being noted, so nothing is written back afterwards. Blocking. */
-    fun clear() { desk.submit { db.writableDatabase.run { delete("seen", null, null); runCatching { execSQL("VACUUM") } } }.get() }
+    fun clear() { desk.submit { Lens.places.clear(); db.writableDatabase.run { delete("seen", null, null); runCatching { execSQL("VACUUM") } } }.get() }
     fun size(): Pair<Int, Long> = db.readableDatabase.rawQuery("SELECT COUNT(*), IFNULL(SUM(LENGTH(CAST(body AS BLOB)) + 60), 0) FROM seen", null).use { it.moveToFirst(); it.getInt(0) to (it.getLong(1) + 1023) / 1024 }
 
     /** From memory, with the AI: first the entries that fit best, then once more if it asks to open others. Blocking. */
+    /** Whether the last answer may name places: then it is not sent on once they are deleted or no longer shared. */
+    @Volatile var usedPlaces = false; private set
+
     fun ask(question: String, earlier: List<String>): Triple<String, List<Seen>, Reply> {
-        val zone = ZoneId.systemDefault(); val all = all()
-        if (all.isEmpty()) throw LlmError("Nothing is remembered yet. Look at some screens or take a photo first.", false)
+        val zone = ZoneId.systemDefault(); val all = all(); val places = if (PlaceLogic.aboutPlaces(question)) Lens.places.all() else emptyList()
+        if (all.isEmpty() && places.isEmpty()) throw LlmError("Nothing is remembered yet. Look at some screens or take a photo first.", false)
         val range = TripLogic.days(question, LocalDate.now(zone))
         val pool = if (range == null) all else all.filter { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() in range }
+        val spots = (if (range == null) places else places.filter { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() <= range.endInclusive && Instant.ofEpochMilli(it.till).atZone(zone).toLocalDate() >= range.start }).filter { it.kind == Place.GAP || it.zh.isNotEmpty() }
+        val seenAt = if (places.isEmpty()) emptyMap() else places.filter { it.zh.isNotEmpty() }.associateBy { it.id }
+        usedPlaces = spots.isNotEmpty() || seenAt.isNotEmpty()
+        fun where(most: Int) = if (spots.isEmpty()) "" else "\n\nPLACES\n" + spots.take(most).reversed().joinToString("\n") { p -> "${date(p.at)} to ${date(p.till)}: " + if (p.kind == Place.GAP) "not tracked" else TextLogic.mask(p.zh) + (if (p.name.isEmpty()) "" else ", near ${p.name}") + (if (p.en.isEmpty()) "" else " = ${p.en}") }
+        val edits = Lens.places.edits
+        // Otherwise only the AI on this phone may know. Asked again for the second request.
+        fun share() = Lens.store.placeNames && edits == Lens.places.edits
         // "And how much was it?" only makes sense with the question before it.
         val about = question + " " + earlier.lastOrNull { it.startsWith("Q ") }.orEmpty().drop(2)
         val best = (TripLogic.search(pool, question) + TripLogic.search(pool, about) + pool).distinct().take(6)
-        fun show(e: Seen, most: Int) = "#${e.id} ${date(e.at)} ${e.app}: ${TextLogic.mask(e.title)}\n" + TextLogic.mask(TripLogic.clip(e.body, about, most))
+        fun show(e: Seen, most: Int) = "#${e.id} ${date(e.at)} ${e.app}: ${TextLogic.mask(e.title)}${seenAt[e.place]?.takeIf { share() }?.let { ", at ${it.zh}" }.orEmpty()}\n" + TextLogic.mask(TripLogic.clip(e.body, about, most))
         val index = pool.filter { it !in best }.take(40).joinToString("\n") { "#${it.id} ${date(it.at)} ${it.app}: ${TextLogic.mask(it.title).take(40)}" }
         fun send(notes: List<Seen>, most: Int, last: Boolean) = Lens.llm.trip(
             "NOW ${date(System.currentTimeMillis())}\nNOTES\n" + notes.joinToString("\n\n") { show(it, most) } +
-                (if (index.isEmpty() || last) "" else "\n\nMORE NOTES, titles only\n$index") + (if (earlier.isEmpty()) "" else "\n\nEARLIER\n" + earlier.takeLast(4).joinToString("\n")) + "\n\nQUESTION ${TextLogic.mask(question)}") {
+                (if (index.isEmpty() || last) "" else "\n\nMORE NOTES, titles only\n$index") + (if (share()) where(40) else "") + (if (earlier.isEmpty()) "" else "\n\nEARLIER\n" + earlier.takeLast(4).joinToString("\n")) + "\n\nQUESTION ${TextLogic.mask(question)}") {
                 // For the phone's AI: fewer notes, and nothing hidden, as nothing leaves the phone.
-                "NOW ${date(System.currentTimeMillis())}\nNOTES\n" + notes.take(4).joinToString("\n\n") { "#${it.id} ${date(it.at)} ${it.app}: ${it.title}\n${TripLogic.clip(it.body, about, 450)}" } + (earlier.lastOrNull { it.startsWith("Q ") }?.let { "\n\nEARLIER QUESTION ${it.drop(2)}" } ?: "") + "\n\nQUESTION $question"
+                "NOW ${date(System.currentTimeMillis())}\nNOTES\n" + notes.take(4).joinToString("\n\n") { "#${it.id} ${date(it.at)} ${it.app}: ${it.title}\n${TripLogic.clip(it.body, about, 450)}" } + where(10) + (earlier.lastOrNull { it.startsWith("Q ") }?.let { "\n\nEARLIER QUESTION ${it.drop(2)}" } ?: "") + "\n\nQUESTION $question"
             }
         var r = send(best, 700, false); var used = best; var tokens = r.tokens
         val open = Regex("^\\s*OPEN\\b(.*)").find(r.text)?.let { TripLogic.ids(it.groupValues[1]) }
@@ -219,7 +234,9 @@ class TripActivity : android.app.Activity() {
             head.put(head("My trip", wipe))
             head.put(LinearLayout(context()), 12).apply {
                 background = box(Ui.PANEL, 20, Ui.LINE); setPadding(dp(16), dp(10), dp(16), dp(10))
+                orientation = LinearLayout.VERTICAL
                 addView(switch("Remember my trip", { Lens.store.trip }, { size }) { on -> Lens.store.trip = on; paint(); status.text = if (on) ON else "New screens are not remembered now. What was saved is still here." }.also { keep = it }, LinearLayout.LayoutParams(-1, -2))
+                addView(pictured("Places I went", R.drawable.ic_trip) { startActivity(android.content.Intent(context(), PlacesActivity::class.java)) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
             }
             rows = column().apply { setPadding(dp(16), dp(8), dp(16), dp(16)) }
             scroll = ScrollView(context()).apply { addView(rows) }
@@ -264,7 +281,7 @@ class TripActivity : android.app.Activity() {
     }
 
     private fun wipe() = box { page, d -> with(page) {
-        put(text("Delete everything remembered from this trip? This cannot be undone.", 17f))
+        put(text("Delete everything remembered from this trip, places too? This cannot be undone.", 17f))
         put(button("Delete all", Ui.CORAL) { d.dismiss(); wipe.isEnabled = false; round++; busy = false; talk.clear(); rows.removeAllViews(); empty(); Lens.work.execute { Lens.trip.clear(); runOnUiThread { paint(); status.text = "Deleted." } } }, 16)
         put(button("Keep it") { d.dismiss() }, 10)
     } }
@@ -281,8 +298,9 @@ class TripActivity : android.app.Activity() {
         if (q.isEmpty() || busy) return
         hideKeys(); type.setText("")
         if (talk.isEmpty()) rows.removeAllViews()
-        val before = talk.takeLast(4).map { (if (it.mine) "Q " else "A ") + TextLogic.mask(it.text).take(300) }
+        val before = talk.takeLast(4).filter { it.edits < 0 || Lens.store.placeNames && it.edits == Lens.places.edits }.map { (if (it.mine) "Q " else "A ") + TextLogic.mask(it.text).take(300) }
         val said = Said(true, q); talk += said; bubble(said); toEnd()
+        val edits = Lens.places.edits
         busy = true; status.text = "Looking through your trip…"
         val mine = round
         Lens.net.execute {
@@ -292,7 +310,7 @@ class TripActivity : android.app.Activity() {
             runOnUiThread {
                 if (mine != round) return@runOnUiThread // everything was deleted meanwhile
                 busy = false
-                val a = r.fold({ Said(false, it.first, it.second) }, { Said(false, (it.message ?: "Something went wrong.") + if (found.isEmpty()) "" else "\n\nThese fit your question:", found) })
+                val a = r.fold({ Said(false, it.first, it.second, if (Lens.trip.usedPlaces) edits else -1) }, { Said(false, (it.message ?: "Something went wrong.") + if (found.isEmpty()) "" else "\n\nThese fit your question:", found) })
                 talk += a
                 if (isDestroyed) return@runOnUiThread
                 status.text = r.getOrNull()?.third?.note("your question and the notes that fit").orEmpty()
@@ -315,11 +333,16 @@ class TripActivity : android.app.Activity() {
         put(text(e.title.ifEmpty { e.app }, 19f, bold = true))
         put(text("${Trip.date(e.at)} · ${e.app}", 14f, Ui.MUTED), 4)
         put(text(e.body.lines().joinToString("\n\n") { it.replaceFirst(" = ", "\n") }, 15f).apply { setTextIsSelectable(true) }, 12)
+        val at = if (e.place == 0L) null else Lens.places.get(e.place)
+        if (at != null) {
+            if (at.zh.isNotEmpty()) { put(text(listOf(at.name, at.zh, at.en).filter { it.isNotEmpty() }.joinToString("\n"), 15f).apply { setTextIsSelectable(true) }, 16); put(pictured("Copy Chinese address", R.drawable.ic_copy) { Places.copy(this@TripActivity, at.zh) }, 10) }
+            put(pictured("Open in Amap", R.drawable.ic_trip) { Places.open(this@TripActivity, at.lat, at.lon, at.name.ifEmpty { at.zh.ifEmpty { "CanDo" } }) }, 10)
+        }
         put(button("Close", Ui.ACCENT) { d.dismiss() }, 16)
         put(button("Forget this one") { d.dismiss(); Lens.trip.delete(e.id); paint(); status.text = "Forgotten." }, 10)
     } }
 
-    class Said(val mine: Boolean, val text: String, val from: List<Seen> = emptyList())
+    class Said(val mine: Boolean, val text: String, val from: List<Seen> = emptyList(), val edits: Int = -1) // edits: of the places it may name, or -1
     private companion object {
         var round = 0 // goes up when all is deleted
         val talk = mutableListOf<Said>() // this chat, until the app is closed

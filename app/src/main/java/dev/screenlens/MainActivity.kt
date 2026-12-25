@@ -71,6 +71,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        PlaceService.ensure(this)
         if (size != Lens.store.textScale) build()
         look(LensService.instance != null || packageName in android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty())
         bubble.postDelayed({ if (!isDestroyed && hasWindowFocus()) look(LensService.instance != null) }, 2_500) // Android needs a moment to start it

@@ -57,6 +57,7 @@ class LensActivity : Activity() {
     private val speaker by lazy { Speaker(this) }
     private val askButtons = mutableListOf<Button>()
     private var shot: Shot? = null
+    private lateinit var copy: Button; private lateinit var map: Button
     private var lines: List<Line> = emptyList()
     @Volatile private var run = 0
     private var lastQuestion: String? = null
@@ -74,7 +75,7 @@ class LensActivity : Activity() {
     }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); open(i) }
-    override fun onStart() { super.onStart(); visible = true; Front.enter() }
+    override fun onStart() { super.onStart(); visible = true; Front.enter(); PlaceService.ensure(this) }
     override fun onDestroy() { mic.close(); speaker.close(); super.onDestroy() }
     override fun onStop() { super.onStop(); visible = false; Front.leave(); mic.stop() }
 
@@ -110,6 +111,10 @@ class LensActivity : Activity() {
             val zh = view.selected.filter { TextLogic.hasHan(it.text) }.joinToString("，") { it.text }
             if (zh.isEmpty()) note.text = "Tap some Chinese first" else speaker.say(zh, true)
         }
+ // In one line, so a map or a search box takes it as it is.
+        fun chinese() = view.selected.filter { TextLogic.hasHan(it.text) }.joinToString(" ") { it.text }
+        copy = ui.icon(R.drawable.ic_copy, "Copy the Chinese") { Places.copy(this, chinese(), "Chinese copied"); note.text = "Chinese copied. Paste it into any app." }.apply { visibility = View.GONE }
+        map = ui.icon(R.drawable.ic_trip, "Find it in Amap") { Places.search(this, chinese()) }.apply { visibility = View.GONE }
         val ask = listOf(
             ui.button("What is this?") { ask(explain(), false) },
             next,
@@ -117,7 +122,7 @@ class LensActivity : Activity() {
         )
         val fresh = ui.button("New task") { Task.clear(); goal.setText(""); note.text = "Goal and earlier steps cleared" }
         askButtons += ask + improve + write + writeAnywhere
-        val chips = LinearLayout(this).apply { (listOf(showMe) + ask + improve + writeAnywhere + say + original + fresh).forEach { addView(it, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) }) } }
+        val chips = LinearLayout(this).apply { (listOf(showMe, copy, map) + ask + improve + writeAnywhere + say + original + fresh).forEach { addView(it, LinearLayout.LayoutParams(if (it === copy || it === map) dp(56) else -2, dp(48)).apply { marginEnd = dp(8) }) } }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = ui.box(Ui.PANEL, 20, Ui.LINE)
@@ -276,6 +281,7 @@ class LensActivity : Activity() {
         showMe.visibility = View.GONE
         view.target = null
         val sel = view.selected
+        listOf(copy, map).forEach { b -> b.visibility = if (sel.any { TextLogic.hasHan(it.text) }) View.VISIBLE else View.GONE }
         caution(if (sel.any { TextLogic.spendsMoney(it.text) }) PAYS else null)
         if (sel.isEmpty() && !view.hasLoop) { // a tap on nothing clears the view
             out.text = "Tap or circle something, or say what you want to do."; showPanel(false); return

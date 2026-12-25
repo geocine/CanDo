@@ -42,6 +42,14 @@ class Store(ctx: Context) {
     var textScale: Float get() = prefs.getFloat("size", 1f); set(v) = prefs.edit().putFloat("size", v).apply()
     var talkAi: Boolean get() = prefs.getBoolean("natural", true); set(v) = prefs.edit().putBoolean("natural", v).apply()
     var trip: Boolean get() = prefs.getBoolean("trip", false); set(v) = prefs.edit().putBoolean("trip", v).apply()
+    /** Trip notes keep where they were made. */
+    var pins: Boolean get() = prefs.getBoolean("pins", false); set(v) = prefs.edit().putBoolean("pins", v).apply()
+    /** Stops are saved while the reader moves about. */
+    var track: Boolean get() = prefs.getBoolean("track", false); set(v) = prefs.edit().putBoolean("track", v).apply()
+    /** When that last worked, or 0 while it is off. */
+    var tracked: Long get() = prefs.getLong("tracked", 0); set(v) = prefs.edit().putLong("tracked", v).apply()
+    /** Positions may go to Google for their address, and places to the AI with a question about the trip. */
+    var placeNames: Boolean get() = prefs.getBoolean("names", false); set(v) = prefs.edit().putBoolean("names", v).apply()
     /** Recordings are turned into English while they are made. */
     var liveTape: Boolean get() = prefs.getBoolean("live", true); set(v) = prefs.edit().putBoolean("live", v).apply()
     var stay: String get() = secret("stay"); set(v) = putSecret("stay", v)
