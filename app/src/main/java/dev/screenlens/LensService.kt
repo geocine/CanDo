@@ -56,6 +56,8 @@ class LensService : AccessibilityService() {
     private var taking = false
     private var reading = 0 // the generation being read, or 0
     private var again = false
+    private var looks = 0 // how often to look again until two pictures are the same: a page springing back at its end does not say so
+    private var lastRows: LongArray? = null
     private val frames = Frames()
     @Volatile private var revision = 0 // goes up when saved translations are cleared
     private var failed = 0
@@ -161,6 +163,7 @@ class LensService : AccessibilityService() {
             generation++ // drops a reading still in progress
             gap = GAP; firstChange = 0; sliding.clear()
             if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) lastScroll = now
+            looks = LOOKS
             if (overlay?.ring != null) clearOverlay() else overlay?.let { show(emptyList(), Rect(it.dx, it.dy, 0, 0)) }
             schedule(QUIET)
         } else schedule(QUIET)
@@ -181,7 +184,7 @@ class LensService : AccessibilityService() {
         live = on
         liveSince = SystemClock.uptimeMillis()
         generation++
-        gap = GAP; lastShot = 0; firstChange = 0; again = false; sliding.clear()
+        gap = GAP; lastShot = 0; firstChange = 0; again = false; sliding.clear(); looks = LOOKS; lastRows = null
         listen(on)
         bubble?.apply { active = on; invalidate() }
         main.removeCallbacks(liveTick)
@@ -237,6 +240,8 @@ class LensService : AccessibilityService() {
                 main.post {
                     taking = false
                     if (!live || gen != generation) { b.recycle(); if (live) schedule(0); return@post }
+                    val moving = lastRows?.contentEquals(scan.rows) != true; lastRows = scan.rows
+                    if (moving && looks > 0) { looks--; schedule(400) }
                     val up = overlay?.takeIf { it.ring == null && it.dx == at.left && it.dy == at.top }?.lines.orEmpty()
                     // A changed line keeps its label for the moment it takes to read it again. A new page does not.
                     val wrong = up.count { o -> known.lines.none { it.text == o.text && it.top == o.top && it.left == o.left } }
@@ -558,6 +563,7 @@ class LensService : AccessibilityService() {
     }
 
     companion object {
+        private const val LOOKS = 4
         private const val GAP = 350L // Android allows a picture every 333 ms
         private const val QUIET = 160L // scroll events come about every 120 ms while a page moves
 
