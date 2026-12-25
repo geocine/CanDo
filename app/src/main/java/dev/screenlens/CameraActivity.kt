@@ -51,11 +51,11 @@ class CameraActivity : ComponentActivity() {
         hint = ui.text("Hold steady. Tilt to avoid shine on plastic menus.", 15f).apply { gravity = Gravity.CENTER; setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12)) }
         shutter = ui.button("Translate", Ui.ACCENT) { shoot() }.apply { textSize = 18f }
         lateinit var lamp: Button; lateinit var zoom: Button
-        lamp = ui.button("Light") { light = !light; camera.enableTorch(light); ui.paint(lamp, if (light) Ui.ACCENT else Ui.RAISED) }
+        lamp = ui.icon(R.drawable.ic_light, "Light") { light = !light; camera.enableTorch(light); ui.paint(lamp, if (light) Ui.ACCENT else Ui.RAISED) }
         zoom = ui.button("3×") { near = !near; camera.setZoomRatio(if (near) 1f else 3f); zoom.text = if (near) "3×" else "1×" }.apply { contentDescription = "Zoom for wall menus" }
         fun side(b: View) = LinearLayout.LayoutParams(0, ui.dp(56), 1f).also { it.marginStart = ui.dp(4); it.marginEnd = ui.dp(4) }
         val small = LinearLayout(this).apply {
-            listOf(lamp, zoom, ui.button("Photos") { pick.launch("image/*") }, ui.button("Close") { finish() }).forEach { addView(it.apply { setPadding(0, 0, 0, 0) }, side(it)) }
+            listOf(lamp, zoom, ui.icon(R.drawable.ic_photos, "Photos") { pick.launch("image/*") }, ui.icon(R.drawable.ic_close, "Close") { finish() }).forEach { addView(it.apply { setPadding(0, 0, 0, 0) }, side(it)) }
         }
         setContentView(ui.column().apply {
             fitsSystemWindows = true; setBackgroundColor(Color.BLACK)

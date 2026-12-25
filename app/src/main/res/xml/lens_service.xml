@@ -6,4 +6,4 @@
     android:canTakeScreenshot="true"
     android:description="@string/service_description"
     android:notificationTimeout="100"
-    android:settingsActivity="dev.screenlens.MainActivity" />
+    android:settingsActivity="dev.screenlens.SettingsActivity" />

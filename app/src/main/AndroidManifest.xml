@@ -2,6 +2,10 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -39,6 +43,7 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".SettingsActivity" android:exported="true" android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity android:name=".PracticeActivity" />
         <activity android:name=".ListActivity" />
         <activity android:name=".OrderActivity" />
@@ -57,6 +62,16 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <activity android:name=".TripActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" android:windowSoftInputMode="stateHidden|adjustResize" />
+        <activity android:name=".RecordActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" android:windowSoftInputMode="stateHidden|adjustResize">
+            <intent-filter android:label="Translate with CanDo">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+        <service android:name=".TapeService" android:exported="false" android:foregroundServiceType="microphone" />
         <activity android:name=".Big" />
         <activity android:name=".ReplyActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:excludeFromRecents="true" android:taskAffinity="dev.screenlens.lens" android:windowSoftInputMode="stateHidden|adjustResize" />
@@ -69,6 +84,10 @@
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/lens_service" />
         </service>
+        <!-- The AI on this phone, in its own process. The two libraries are the phone's graphics chip, if it lets apps use it. -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <service android:name=".BrainService" android:exported="false" android:process=":brain" />
         <!-- ML Kit's usage statistics for Google. Without this entry the library finds nowhere to send them, so it schedules nothing.
              Its job service must stay: it clears what an older version had queued. -->
         <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />

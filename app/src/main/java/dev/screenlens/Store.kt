@@ -17,9 +17,12 @@ import javax.crypto.spec.GCMParameterSpec
 /** Settings, keys (encrypted by the Android Keystore), the token budget and the translation cache. */
 class Store(ctx: Context) {
     private val prefs = ctx.getSharedPreferences("lens", Context.MODE_PRIVATE)
-    private val db = object : SQLiteOpenHelper(ctx, "cache.db", null, 1) {
-        override fun onCreate(d: SQLiteDatabase) = d.execSQL("CREATE TABLE t(zh TEXT PRIMARY KEY, en TEXT NOT NULL)")
-        override fun onUpgrade(d: SQLiteDatabase, a: Int, b: Int) = Unit
+    private val db = object : SQLiteOpenHelper(ctx, "cache.db", null, 2) {
+        override fun onCreate(d: SQLiteDatabase) = d.execSQL("CREATE TABLE t(zh TEXT PRIMARY KEY, en TEXT NOT NULL, src INTEGER NOT NULL DEFAULT 1)")
+        override fun onUpgrade(d: SQLiteDatabase, a: Int, b: Int) { if (a < 2) {
+            d.execSQL("ALTER TABLE t ADD COLUMN src INTEGER NOT NULL DEFAULT 1")
+            d.execSQL("DELETE FROM t WHERE zh LIKE '%{%'") // older versions could fit a number where it does not belong, like 19:00 AM
+        } }
     }
 
     var deepseekKey: String get() = secret("ds"); set(v) = putSecret("ds", v)
@@ -31,11 +34,16 @@ class Store(ctx: Context) {
     var route: String get() = prefs.getString("route", "auto")!!; set(v) = prefs.edit().putString("route", v).apply()
     var geminiFirst: Boolean get() = prefs.getBoolean("gem1", false); set(v) = prefs.edit().putBoolean("gem1", v).apply()
     var autoImprove: Boolean get() = prefs.getBoolean("auto", false); set(v) = prefs.edit().putBoolean("auto", v).apply()
+    /** Nothing goes to an AI on the internet; the one on this phone answers. */
+    var phoneOnly: Boolean get() = prefs.getBoolean("phone", false); set(v) = prefs.edit().putBoolean("phone", v).apply()
     var dailyCap: Int get() = prefs.getInt("cap", 200_000); set(v) = prefs.edit().putInt("cap", v).apply()
 
     /** Multiplies every text size in the app and the labels. */
     var textScale: Float get() = prefs.getFloat("size", 1f); set(v) = prefs.edit().putFloat("size", v).apply()
     var talkAi: Boolean get() = prefs.getBoolean("natural", true); set(v) = prefs.edit().putBoolean("natural", v).apply()
+    var trip: Boolean get() = prefs.getBoolean("trip", false); set(v) = prefs.edit().putBoolean("trip", v).apply()
+    /** Recordings are turned into English while they are made. */
+    var liveTape: Boolean get() = prefs.getBoolean("live", true); set(v) = prefs.edit().putBoolean("live", v).apply()
     var stay: String get() = secret("stay"); set(v) = putSecret("stay", v)
     /** Chinese sentences ticked on the order card. */
     var wishes: Set<String> get() = prefs.getStringSet("wish", emptySet())!!.toSet(); set(v) = prefs.edit().putStringSet("wish", v).apply()
@@ -46,15 +54,28 @@ class Store(ctx: Context) {
         prefs.edit().putInt("tok", tokensToday + tokens).putString("day", today()).apply()
     }
 
-    fun cached(key: String): String? =
-        db.readableDatabase.rawQuery("SELECT en FROM t WHERE zh=?", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null }
+    /** [from]: whose translation will do. A correction beats the AI, and the AI beats the phone. */
+    fun cached(key: String, from: IntRange = AI..FIXED): String? =
+        db.readableDatabase.rawQuery("SELECT en FROM t WHERE zh=? AND src BETWEEN ${from.first} AND ${from.last}", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null }
 
-    fun cache(key: String, en: String) {
+    @Synchronized fun cache(key: String, en: String, from: Int) {
+        if (cached(key, from + 1..FIXED) != null) return // something better is there
         db.writableDatabase.insertWithOnConflict("t", null,
-            ContentValues().apply { put("zh", key); put("en", en) }, SQLiteDatabase.CONFLICT_REPLACE)
+            ContentValues().apply { put("zh", key); put("en", en); put("src", from) }, SQLiteDatabase.CONFLICT_REPLACE)
+        if (from == PHONE && ++added % 500 == 0) db.writableDatabase.execSQL("DELETE FROM t WHERE src=$PHONE AND rowid NOT IN (SELECT rowid FROM t WHERE src=$PHONE ORDER BY rowid DESC LIMIT 20000)")
+    }
+    private var added = 0
+
+    @Synchronized fun drop(key: String) { db.writableDatabase.delete("t", "zh=?", arrayOf(key)) }
+    fun clearCache() { db.writableDatabase.run { delete("t", null, null); runCatching { execSQL("VACUUM") } } }
+
+    /** How many translations are kept, and the space they take in KB. */
+    fun cacheSize(): Pair<Int, Long> = db.readableDatabase.run {
+        rawQuery("SELECT COUNT(*) FROM t", null).use { it.moveToFirst(); it.getInt(0) } to
+            java.io.File(path).length() / 1024
     }
 
-    fun clearCache() { db.writableDatabase.delete("t", null, null) }
+    companion object { const val PHONE = 0; const val AI = 1; const val FIXED = 2 }
 
     private fun today() = LocalDate.now().toString()
 

@@ -27,6 +27,12 @@ class PasteActivity : ComponentActivity() {
     private lateinit var note: TextView
     private lateinit var result: LinearLayout
     private lateinit var scroll: ScrollView
+    private fun ear(label: String, tip: String, picture: Int, language: () -> String): Dictation = Dictation(this, ui, label, start = {
+        hideKeys(); speaker.hush(); (if (language() == Ears.CHINESE) english else chinese).stop(); spoken = language() == Ears.CHINESE; note.text = tip
+    }, partial = { box.setText(it) }, trouble = { note.text = it }, got = { box.setText(TextLogic.heard(it)); translate() }, color = Ui.RAISED, icon = picture, language = language)
+    private val english: Dictation by lazy { ear("Speak English", "Say it in English.", R.drawable.ic_mic) { Ears.english } }
+    private val chinese: Dictation by lazy { ear("Hear Chinese", "Hold the phone near who is speaking.", R.drawable.ic_sound) { Ears.CHINESE } }
+    private var spoken = false // which of the two asked for the microphone
     private var run = 0 // an older translation must not replace a newer one
 
     private val pick = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) picture(it) }
@@ -35,24 +41,26 @@ class PasteActivity : ComponentActivity() {
         super.onCreate(s)
         with(ui) {
             val page = column().apply { setPadding(dp(16), dp(16), dp(16), dp(32)) }
-            page.put(text("Text and screenshots", 26f, bold = true))
-            page.put(button("Choose a screenshot or photo", Ui.ACCENT) { choose() }, 16)
-            page.put(text("Or text, in Chinese or English", 14f, Ui.MUTED), 24)
+            page.put(head("Text"))
             box = page.put(style(EditText(this@PasteActivity)).apply {
-                hint = "Paste or type here"
+                hint = "Type or paste, in Chinese or English"
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 isSingleLine = false; minLines = 4; maxLines = 10; gravity = Gravity.TOP
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-            }, 6)
+                setPadding(dp(16), dp(14), dp(16), dp(14)); textSize = 18f * Lens.store.textScale; background = box(Ui.PANEL, 20, Ui.LINE)
+            }, 16)
             page.put(LinearLayout(this@PasteActivity), 12).apply {
                 fun add(b: Button, w: Float) = addView(b.apply { setPadding(dp(4), 0, dp(4), 0) }, LinearLayout.LayoutParams(0, -2, w).apply { if (childCount > 0) marginStart = dp(8) })
-                add(button("Paste", Ui.ACCENT) { paste() }, 1f)
-                add(button("Translate") { translate() }, 1f)
-                add(button("Clear") { run++; box.setText(""); result.removeAllViews(); note.text = "" }, 1f)
+                add(icon(R.drawable.ic_paste, "Paste") { paste() }.apply { minHeight = dp(56) }, 1f)
+                add(button("Translate", Ui.ACCENT) { translate() }.apply { textSize = 17f * Lens.store.textScale; minHeight = dp(56); minimumHeight = dp(56) }, 2f)
+                add(icon(R.drawable.ic_close, "Clear") { run++; box.setText(""); result.removeAllViews(); note.text = "" }.apply { minHeight = dp(56) }, 1f)
+            }
+            for (b in listOf(english.button, chinese.button)) b.setPadding(dp(4), 0, dp(4), 0)
+            page.put(column(), 12).apply {
+                put(two(pictured("Photo", R.drawable.ic_camera) { startActivity(Intent(this@PasteActivity, CameraActivity::class.java)) }.apply { minHeight = dp(64) }, pictured("Screenshot", R.drawable.ic_photos) { choose() }.apply { minHeight = dp(64) }))
+                if (english.possible) put(two(english.button, chinese.button), 12)
             }
             note = page.put(text("", 14f, Ui.MUTED).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, 10)
             result = page.put(column(), 12)
-            page.put(button("Close") { finish() }, 16)
             scroll = ScrollView(this@PasteActivity).apply { fitsSystemWindows = true; setBackgroundColor(Ui.BACK); addView(page) }
             setContentView(scroll)
         }
@@ -61,8 +69,10 @@ class PasteActivity : ComponentActivity() {
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); take(i) }
     override fun onStart() { super.onStart(); Front.enter() }
-    override fun onStop() { super.onStop(); Front.leave(); speaker.hush() }
-    override fun onDestroy() { speaker.close(); super.onDestroy() }
+    override fun onStop() { super.onStop(); Front.leave(); speaker.hush(); english.stop(); chinese.stop() }
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) { super.onRequestPermissionsResult(code, p, r); if (p.contains(android.Manifest.permission.RECORD_AUDIO)) (if (spoken) chinese else english).allowed(r) }
+    private fun hideKeys() { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(box.windowToken, 0); box.clearFocus() }
+    override fun onDestroy() { english.close(); chinese.close(); speaker.close(); super.onDestroy() }
 
     private fun choose() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
@@ -102,7 +112,7 @@ class PasteActivity : ComponentActivity() {
 
     private fun translate() {
         val t = box.text.toString().trim()
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(box.windowToken, 0); box.clearFocus()
+        hideKeys()
         if (t.isEmpty()) { note.text = "Paste or type something first."; return }
         if (t.length > MOST) { note.text = "That is ${t.length} characters. Up to $MOST fit at once, so paste a part of it."; return }
         val id = ++run
@@ -115,6 +125,7 @@ class PasteActivity : ComponentActivity() {
                 if (isDestroyed || id != run) return@runOnUiThread
                 note.text = if (r.isSuccess) "Translated on the phone. Nothing sent." else if (!Lens.modelReady) "Offline translation is not installed. Download it on the first page, or press Ask AI." else "The phone could not translate this. Try again, or press Ask AI."
                 card(t, r.getOrDefault(""), back, toChinese)
+                r.getOrNull()?.let { Lens.trip.note("Pasted text", t.lines().first(), "$t\n= $it") }
             }
         }
     }
@@ -128,36 +139,40 @@ class PasteActivity : ComponentActivity() {
             val means = put(text(back?.let { "Rough check: $it" }.orEmpty(), 14f, Ui.MUTED), 8)
             fun show() {
                 words.visibility = if (now.isEmpty()) View.GONE else View.VISIBLE
-                figures.visibility = if (now.isEmpty() || TextLogic.sameFigures(from, now)) View.GONE else View.VISIBLE
+                figures.visibility = if (now.isEmpty() || TextLogic.sameFigures(from, now) && TextLogic.sameNot(from, now)) View.GONE else View.VISIBLE
+                figures.text = if (TextLogic.sameFigures(from, now)) "⚠  A “not” may be lost or added. Check it against the original." else "⚠  The numbers may be wrong. Check them against the original."
                 means.visibility = if (back == null || now != first) View.GONE else View.VISIBLE
             }
             show()
+            /** Read back by the other translator, which does not share the AI's mistakes. */
+            fun check(zh: String) = Lens.work.execute { val b = Lens.readBack(zh) ?: return@execute; runOnUiThread { if (!isDestroyed && now == zh) { means.text = "Rough check: $b"; means.visibility = View.VISIBLE } } }
             fun row(vararg b: Button) = put(LinearLayout(context), 12).apply {
                 b.forEach { addView(it.apply { setPadding(dp(4), 0, dp(4), 0) }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (childCount > 0) marginStart = dp(8) }) }
             }
-            row(button("Copy", Ui.ACCENT) {
-                if (now.isNotEmpty()) { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("translation", now)); Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show() }
-            }, button("Listen") { if (now.isNotEmpty()) speaker.say(now, toChinese) })
             val more = mutableListOf<Button>()
-            if (toChinese) more += button("Show big") { if (now.isNotEmpty()) Big.open(this@PasteActivity, now, from) }
-            if (Lens.llm.configured) {
+            more += icon(R.drawable.ic_copy, "Copy", Ui.ACCENT) {
+                if (now.isNotEmpty()) { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("translation", now)); Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show() }
+            }
+            more += icon(R.drawable.ic_sound, "Listen") { if (now.isNotEmpty()) speaker.say(now, toChinese) }
+            if (toChinese) more += icon(R.drawable.ic_big, "Show big") { if (now.isNotEmpty()) Big.open(this@PasteActivity, now, from) }
+            if (Lens.llm.usable) {
                 lateinit var better: Button
                 better = button("Ask AI") {
-                    better.isEnabled = false; better.text = "Asking…"; note.text = "Sends this text. Phone and card numbers are hidden."
+                    better.isEnabled = false; better.text = "Asking…"; note.text = if (Lens.llm.ready) "Sends this text. Phone and card numbers are hidden." else "Asking the AI on this phone. Nothing is sent."
                     Lens.net.execute {
                         val r = runCatching { Lens.llm.passage(from, toChinese) }
                         runOnUiThread {
                             if (isDestroyed || id != run) return@runOnUiThread
-                            r.fold({ (t, reply) -> now = t; words.text = t; show(); better.text = "From AI"; note.text = "Sent text only · ${reply.tokens} tokens · ${reply.via}" },
+                            r.fold({ (t, reply) -> now = t; words.text = t; show(); better.text = "From AI"; note.text = reply.note("text only"); if (reply.fromPhone && toChinese) check(t) },
                                 { better.text = "Ask AI"; better.isEnabled = true; note.text = if (now.isEmpty()) it.message else "The AI could not be reached, so this is the phone's own translation." })
                         }
                     }
                 }
                 more += better
                 // The phone's own Chinese can sound translated. The AI's reads naturally, so it replaces it when Use AI is on.
-                if (toChinese && Lens.store.talkAi) better.performClick()
+                if (toChinese && Lens.store.talkAi && (Lens.llm.ready || from.length <= 400)) better.performClick()
             }
-            if (more.isNotEmpty()) row(*more.toTypedArray())
+            row(*more.toTypedArray())
         }
         scroll.post { scroll.smoothScrollTo(0, maxOf(0, note.top - dp(12))) }
         Unit

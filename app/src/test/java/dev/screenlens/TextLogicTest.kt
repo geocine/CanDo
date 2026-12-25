@@ -128,13 +128,6 @@ class TextLogicTest {
         assertTrue(TextLogic.convertsNumbers("¥228折")); assertTrue(TextLogic.convertsNumbers("1.2万人")); assertFalse(TextLogic.convertsNumbers("打折¥22"))
     }
 
-    @Test fun onlyChangedAreasGetNewLabels() {
-        val old = listOf(line(1, "酒店", 0, 0, 100, 40), line(2, "99元", 0, 500, 100, 540))
-        val new = listOf(line(1, "酒占", 2, 1, 101, 41), line(2, "159元", 0, 500, 110, 540), line(3, "新", 300, 0, 400, 40))
-        val cells = BooleanArray(100).also { it[50] = true } // the area around y=500
-        assertEquals(listOf("酒店", "159元", "新"), TextLogic.steady(old, new, cells, 10, 10, 1000, 1000).map { it.text })
-    }
-
     @Test fun moneyIsNeverInvented() {
         assertEquals("Full price", TextLogic.rule("10折")); assertEquals("Up to 20% off", TextLogic.rule("8折起"))
         assertTrue(TextLogic.numbersKept("¥228 8折", "¥228, 20% off")); assertFalse(TextLogic.numbersKept("¥228 8折", "¥22, 20% off"))
@@ -147,14 +140,6 @@ class TextLogicTest {
     @Test fun oppositeOrDifferentTextIsNotARepair() {
         fun merged(ocr: String, app: String) = TextLogic.merge(listOf(line(1, ocr, 0, 0, 200, 40)), listOf(NodeBox(0, 0, 200, 40, false, app, "")), 1080, 2340)[0].text
         assertEquals("未支付", merged("未支付", "已支付")); assertEquals("¥128", merged("¥128", "¥123"))
-    }
-
-    @Test fun rereadsOnlyTheChangedRows() {
-        val old = listOf(line(1, "a", 0, 100, 100, 140), line(2, "b", 0, 480, 100, 520))
-        val cells = BooleanArray(100).also { it[53] = true }
-        assertEquals(400 until 700, TextLogic.band(old, cells, 10, 10, 1000))
-        assertEquals(376 until 700, TextLogic.band(old + line(3, "c", 0, 380, 100, 410), cells, 10, 10, 1000))
-        assertNull(TextLogic.band(old, BooleanArray(100), 10, 10, 1000))
     }
 
     @Test fun menuPricesComeFromTheRightPlace() {
@@ -301,6 +286,15 @@ class TextLogicTest {
     }
 
     private fun han(n: Int): String { val d = "零一二三四五六七八九"; return if (n < 10) "${d[n]}" else (if (n < 20) "" else "${d[n / 10]}") + "十" + (if (n % 10 == 0) "" else "${d[n % 10]}") }
+
+    @Test fun aSavedTranslationIsOnlyUsedWhereItIsTrue() {
+        fun t(zh: String, en: String) = TextLogic.templatize(TextLogic.template(zh).numbers, zh, en)
+        assertNull(t("7:00出发", "Depart 7:00 AM")); assertNull(t("第2代", "2nd generation")); assertNull(t("1人", "1 person")); assertNotNull(t("已售300件", "300 sold"))
+        assertFalse(TextLogic.mayPersist("网点电话021-55551234")); assertTrue(TextLogic.mayPersist("羽绒服女冬季加厚中长款白鸭绒外套"))
+        assertTrue(TextLogic.inventsNumbers("立即支付", "Pay ¥999")); assertFalse(TextLogic.inventsNumbers("第一百货", "No. 100 Store"))
+        for ((ocr, app) in listOf("付款" to "退款", "确认付款" to "确认收款", "左转" to "右转", "入口" to "出口")) assertEquals(ocr, TextLogic.merge(listOf(line(1, ocr, 0, 0, 200, 40)), listOf(NodeBox(0, 0, 200, 40, false, app, "")), 1080, 2340)[0].text)
+        assertEquals("优惠券中心", TextLogic.merge(listOf(line(1, "优惠卷中心", 0, 0, 200, 40)), listOf(NodeBox(0, 0, 200, 40, false, "优惠券中心", "")), 1080, 2340)[0].text)
+    }
 
     @Test fun questionsAndGoals() {
         for (s in listOf("Is this spicy", "what's the total", "How do I pay?", "Do I need a passport", "this one?", "Tell me about this")) assertTrue(s, TextLogic.isQuestion(s))

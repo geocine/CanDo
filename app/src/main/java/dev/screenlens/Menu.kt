@@ -136,7 +136,7 @@ class ListActivity : Activity() {
             top.put(rows, 16)
             val bar = LinearLayout(context()).apply { setPadding(dp(16), dp(10), dp(16), dp(10)); setBackgroundColor(Ui.PANEL) }
             order = button("", Ui.ACCENT) { startActivity(android.content.Intent(this@ListActivity, OrderActivity::class.java)) }
-            bar.addView(button("Back") { finish() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+            bar.addView(icon(R.drawable.ic_back, "Back") { finish() }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginEnd = dp(8) })
             bar.addView(order, LinearLayout.LayoutParams(0, -2, 1f))
             setContentView(column().apply {
                 fitsSystemWindows = true; setBackgroundColor(Ui.BACK)

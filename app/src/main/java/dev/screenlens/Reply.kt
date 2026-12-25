@@ -32,7 +32,7 @@ class ReplyActivity : Activity() {
     private var sent = "" // what the last answer was for; speaking again then starts afresh
     private var before = ""
     private val mic by lazy { Dictation(this, ui, "Speak", start = {
-        hideKeys(); speaker.hush(); note.text = "Say it in English."
+        hideKeys(); speaker.hush(); note.text = "Say it in English."; Lens.llm.wake()
         before = say.text.toString().trim().takeIf { it != sent }.orEmpty()
     }, partial = ::heard, trouble = { note.text = it }, got = { heard(it); write(say.text.toString()) }) }
     private lateinit var warn: TextView
@@ -45,7 +45,7 @@ class ReplyActivity : Activity() {
         super.onCreate(s)
         with(ui) {
             val page = column().apply { setPadding(dp(16), dp(16), dp(16), dp(32)) }
-            page.put(text("Reply", 26f, bold = true))
+            page.put(head("Reply"))
             said = page.put(text(if (Chat.about.isEmpty()) "" else "Answering: ${Chat.aboutEnglish}", 16f), 8)
             warn = page.put(text("", 15f, Ui.DARK, bold = true).apply { background = box(Ui.WARN, 12); setPadding(dp(14), dp(10), dp(14), dp(10)) })
             page.put(text("What do you want to say?", 14f, Ui.MUTED), 16)
@@ -60,10 +60,10 @@ class ReplyActivity : Activity() {
             buttons += page.put(button("Write it in Chinese", if (mic.possible) Ui.RAISED else Ui.ACCENT) {
                 if (say.text.isBlank()) { note.text = "Say or type what you want to say first, or press Suggest replies."; say.requestFocus() } else write(say.text.toString())
             }, 12)
-            buttons += page.put(button("Suggest replies") { write("") }, 8)
-            note = page.put(text("This sends the messages on the screen to your AI. Phone and card numbers are hidden, but names are not.", 14f, Ui.MUTED), 10)
+            buttons += page.put(pictured("Suggest replies", R.drawable.ic_spark) { write("") }, 8)
+            note = page.put(text(if (Lens.store.phoneOnly) "Nothing is sent. The AI on this phone writes it." else "This sends the messages on the screen to your AI. Phone and card numbers are hidden, but names are not.", 14f, Ui.MUTED), 10)
+            page.put(brain(), 0)
             results = page.put(column(), 16)
-            page.put(button("Close") { finish() }, 16)
             scroll = ScrollView(this@ReplyActivity).apply { fitsSystemWindows = true; setBackgroundColor(Ui.BACK); addView(page) }
             setContentView(scroll)
         }
@@ -99,12 +99,19 @@ class ReplyActivity : Activity() {
                     buttons.forEach { it.isEnabled = true }
                     d.said?.takeIf { chat.isNotEmpty() || about.isNotEmpty() }?.let { fill(said, "They said: $it") }
                     fill(warn, d.warning?.let { "⚠  $it" }.orEmpty())
-                    d.replies.forEach(::card)
-                    note.text = (if (d.replies.isEmpty()) "No usable reply came back. Try again.\n" else "") + "Sent text only · ${reply.tokens} tokens · ${reply.via} · ${Lens.store.tokensToday} today"
+                    d.replies.forEach { card(if (it.english.isEmpty()) Draft(it.zh, "Checking what it says…") else it) }; if (reply.fromPhone) check(d.replies)
+                    Lens.trip.note("Reply", what.ifBlank { "Suggested replies" }, (chat.takeLast(6) + d.replies.map { "${it.zh} = ${it.english}" }).joinToString("\n"))
+                    note.text = (if (d.replies.isEmpty()) "No usable reply came back. Try again.\n" else "") + reply.note("text only")
                     if (d.replies.isNotEmpty()) scroll.post { scroll.smoothScrollTo(0, maxOf(0, (if (d.warning != null) warn else note).top - ui.dp(12))) }
                 }, { if (what.isBlank()) { buttons.forEach { b -> b.isEnabled = true }; note.text = it.message ?: "Something went wrong." } else offline(what, it.message.orEmpty()) })
             }
         }
+    }
+
+    /** What the phone's AI wrote, read back by the other translator, which does not share its mistakes. */
+    private fun check(l: List<Draft>) = Lens.work.execute {
+        val read = l.map { Draft(it.zh, Lens.readBack(it.zh)?.let { b -> "Reads back as: $b" }.orEmpty()) }
+        runOnUiThread { if (!isDestroyed && buttons.all { it.isEnabled }) { results.removeAllViews(); read.forEach(::card) } }
     }
 
     /** No AI within reach: one plainer version, made on the phone. */
@@ -115,7 +122,7 @@ class ReplyActivity : Activity() {
                 if (isDestroyed) return@runOnUiThread
                 buttons.forEach { it.isEnabled = true }
                 d?.let(::card)
-                note.text = if (d == null) why else "The AI could not be reached, so the phone made this one. It is plainer: check what it reads back as."
+                note.text = if (d == null) why else "No AI answered, so the simple translator made this one. It is plainer: check what it reads back as."
             }
         }
     }
@@ -126,7 +133,7 @@ class ReplyActivity : Activity() {
             put(text(d.english, 15f, Ui.MUTED), 6)
             put(LinearLayout(context), 14).apply {
                 addView(button("Copy", Ui.ACCENT) { copy(d.zh) }.apply { minHeight = dp(64) }, LinearLayout.LayoutParams(0, -2, 2f))
-                addView(button("Listen") { speaker.say(d.zh, true) }.apply { minHeight = dp(64) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+                addView(icon(R.drawable.ic_sound, "Listen") { speaker.say(d.zh, true) }.apply { minHeight = dp(64) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
             }
         }
         Unit

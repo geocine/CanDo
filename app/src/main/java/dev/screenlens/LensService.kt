@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -42,15 +43,27 @@ class LensService : AccessibilityService() {
     private var live = false
     @Volatile private var generation = 0
     private var firstChange = 0L
-    private var busy = false
-    @Volatile private var lastGrid: IntArray? = null
     private var current = ""
-    private var settleUntil = 0L
 
+    // Live mode. Times are uptime, so a changed clock cannot upset them.
     private var lastScroll = 0L
     private var liveSince = 0L
-    /** Cells whose labels were taken down because a banner slid, even if the picture ends up the same. */
-    @Volatile private var dirty: BooleanArray? = null
+    private var lastShot = 0L
+    private var gap = GAP // between pictures; grows while a screen never stops changing
+    private var taking = false
+    private var reading = 0 // the generation being read, or 0
+    private var again = false
+    private val frames = Frames()
+    @Volatile private var revision = 0 // goes up when saved translations are cleared
+    private var failed = 0
+    private class Job(val picture: Bitmap, val run: () -> Unit)
+    private val waiting = java.util.concurrent.atomic.AtomicReference<Job?>()
+    private val slid = Runnable { if (live) schedule(0) }
+    private val tree = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val noted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>() // lines of this screen that trip memory has
+    private var frameOf = -1 // the generation the newest frame belongs to
+    /** Banners sliding right now, and when they last moved. */
+    private val sliding = mutableMapOf<Rect, Long>()
     private val main = Handler(Looper.getMainLooper()) // our own, so everything pending dies with the service
 
     private val liveTick = Runnable { liveCapture() }
@@ -81,6 +94,7 @@ class LensService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        tree.shutdown()
         live = false; generation++
         main.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(screenState) }
@@ -99,26 +113,23 @@ class LensService : AccessibilityService() {
             if (locked && !isLocked()) { locked = false; showBubble(!Front.showing) } // in case the unlock was not announced
         }
         if (pkg == packageName && e.className?.startsWith("dev.screenlens.Lens") == true) { clearOverlay(); return }
-        val slider = if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) smallSlider(e) else null
+        if (!live) { if (moved(e)) clearOverlay(); return } // a ring must never sit on a screen that moved
+        val toast = e.className?.startsWith("android.widget.Toast") == true
+        // Apps also report a scroll when a list was only filled again.
+        val still = e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && e.scrollDeltaX == 0 && e.scrollDeltaY == 0
+        val slider = if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && !still) smallSlider(e) else null
+        val now = SystemClock.uptimeMillis()
         if (slider != null) { // a sliding banner: only its own labels are out of date
-            generation++
-            overlay?.let { markDirty(Rect(slider).apply { offset(-it.dx, -it.dy) }) }
-            overlay?.apply { lines = lines.filterNot { slider.contains(it.cx.toInt() + dx, it.cy.toInt() + dy) }; invalidate() }
-        } else if (moved(e) && System.currentTimeMillis() > settleUntil) { // labels must never sit on a screen that moved
+            sliding[slider] = now
+            overlay?.takeIf { it.ring == null }?.let { show(it.lines, Rect(it.dx, it.dy, 0, 0)) }
+            schedule(QUIET, 1500)
+        } else if (moved(e) && !still && !toast) { // labels must never sit on a screen that moved
             generation++ // drops a reading still in progress
-            lastGrid = null; dirty = null
-            if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) lastScroll = System.currentTimeMillis()
-            clearOverlay()
-        }
-        if (live) schedule()
-    }
-
-    private fun markDirty(r: Rect) {
-        val w = resources.displayMetrics.widthPixels; val h = maxOf(resources.displayMetrics.heightPixels, r.bottom)
-        dirty = (dirty?.clone() ?: BooleanArray(COLS * ROWS)).also { d ->
-            for (y in (r.top * ROWS / h - 1).coerceAtLeast(0)..(r.bottom * ROWS / h + 1).coerceAtMost(ROWS - 1))
-                for (x in (r.left * COLS / w).coerceIn(0, COLS - 1)..(r.right * COLS / w).coerceIn(0, COLS - 1)) d[y * COLS + x] = true
-        }
+            gap = GAP; firstChange = 0; sliding.clear()
+            if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) lastScroll = now
+            if (overlay?.ring != null) clearOverlay() else overlay?.let { show(emptyList(), Rect(it.dx, it.dy, 0, 0)) }
+            schedule(QUIET)
+        } else schedule(QUIET)
     }
 
     private fun smallSlider(e: AccessibilityEvent): Rect? {
@@ -134,13 +145,13 @@ class LensService : AccessibilityService() {
     private fun setLive(on: Boolean) {
         if (live == on) return
         live = on
-        liveSince = System.currentTimeMillis()
+        liveSince = SystemClock.uptimeMillis()
         generation++
-        lastGrid = null
+        gap = GAP; lastShot = 0; firstChange = 0; again = false; sliding.clear()
         listen(on)
         bubble?.apply { active = on; invalidate() }
         main.removeCallbacks(liveTick)
-        if (on) schedule() else clearOverlay()
+        if (on) schedule(0) else clearOverlay()
     }
 
     /** Content and scroll events are frequent, so subscribe only while something needs them. */
@@ -151,59 +162,70 @@ class LensService : AccessibilityService() {
         }
     }
 
-    /** Waits for quiet, but not for ever: an animated banner would otherwise block it. */
-    private fun schedule() {
-        val now = System.currentTimeMillis()
+    /** Waits for [quiet] ms without a change, but not for ever: a clock or an animation would otherwise block it. A scroll is always waited out. */
+    private fun schedule(quiet: Long, most: Long = 500) {
+        val now = SystemClock.uptimeMillis()
         if (firstChange == 0L) firstChange = now
+        val due = maxOf(minOf(now + quiet, firstChange + most), lastScroll + QUIET, lastShot + (if (saving) maxOf(gap, 1000L) else gap))
         main.removeCallbacks(liveTick)
-        main.postDelayed(liveTick, (firstChange + (if (saving) 4000 else 1500) - now).coerceIn(50, if (now - lastScroll < 500) 250 else if (saving) 1500 else 600)) // a scroll that stopped is ready at once
+        main.postDelayed(liveTick, maxOf(0, due - now))
     }
+
+    /** No other app on the screen. The other half of a split screen may be a chat. */
+    private fun alone() = windows.count { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } == 1
 
     private val saving get() = getSystemService(PowerManager::class.java).isPowerSaveMode
 
     private fun liveCapture() {
-        firstChange = 0
         if (!live) return
-        if (System.currentTimeMillis() - liveSince > 15 * 60_000) { setLive(false); toast("Live labels turned off after 15 minutes to save battery."); return }
-        if (busy) { schedule(); return }
-        if (rootInActiveWindow?.packageName == packageName && current.startsWith("dev.screenlens") && (LensActivity.visible || Front.showing)) return
-        val gen = ++generation
-        busy = true
+        val now = SystemClock.uptimeMillis()
+        if (now - liveSince > 15 * 60_000) { setLive(false); toast("Live labels turned off after 15 minutes to save battery."); return }
+        // One at a time. A reading of a screen that has gone does not count: it stops by itself.
+        if (taking || reading == generation) { again = true; return }
+        firstChange = 0
+        val app = rootInActiveWindow?.packageName?.toString()
+        if (app == packageName && current.startsWith("dev.screenlens") && (LensActivity.visible || Front.showing)) return
+        val gen = generation
+        gap = if (now - lastShot > gap + 600) GAP else minOf(gap * 3 / 2, if (saving) 4000L else 1500L)
+        lastShot = now
+        taking = true
         val window = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
         val at = Rect().also { window?.getBoundsInScreen(it) }
-        val shown = overlay?.takeIf { it.ring == null && it.dx == at.left && it.dy == at.top }?.lines
-        val before = lastGrid; val stale = dirty
+        val old = Build.VERSION.SDK_INT < 34 || window == null
+        if (old) at.setEmpty()
+        val rev = revision
         val done = { b: Bitmap?, error: Int ->
-            if (b == null) { busy = false; if (live && error == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) schedule() }
-            else Lens.work.execute {
-                var grid: IntArray? = null
-                val lines = runCatching {
-                    val now = grid(b); grid = now
-                    val cells = if (before == null || shown == null) null else changes(before, now).also { c -> stale?.forEachIndexed { i, s -> if (s) c[i] = true } }
-                    // Only the rows that changed are read again; a moving banner should not cost a whole screen.
-                    val band = if (cells == null) 0 until b.height else TextLogic.band(shown!!, cells, COLS, ROWS, b.height)
-                    if (band == null) null else {
-                        val nodes = if (at.left == 0 && at.top == 0) runCatching { nodes() }.getOrDefault(emptyList()) else emptyList()
-                        val new = Lens.read(Shot(b, "", nodes), band.takeIf { cells != null && it.last - it.first > 40 && it.last - it.first < b.height * 7 / 10 })
-                        // Known words appear at once; the rest fill in as they are translated.
-                        Lens.translateLocal(new, instant = true) { gen == generation }
-                        val all = if (cells == null) new else TextLogic.steady(shown!!, new, cells, COLS, ROWS, b.width, b.height)
-                        main.post { if (live && gen == generation) showLabels(all, at) }
-                        Lens.translateLocal(new, progress = { main.post { if (gen == generation) overlay?.invalidate() } }) { gen == generation }
-                        all
-                    }
-                }.getOrNull()
-                b.recycle()
+            // Too soon after the last one: again. A protected screen stays protected, so wait until something happens.
+            if (b == null) { taking = false; if (live && error == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) schedule(GAP) }
+            else Lens.grab.execute {
+                val scan = Scan(IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }, b.width, b.height)
+                val known = frames.known(scan, b.height / 27)
                 main.post {
-                    busy = false
-                    if (lines != null && live && gen == generation) { showLabels(lines, at); lastGrid = grid; dirty = null }
+                    taking = false
+                    if (!live || gen != generation) { b.recycle(); if (live) schedule(0); return@post }
+                    val up = overlay?.takeIf { it.ring == null && it.dx == at.left && it.dy == at.top }?.lines.orEmpty()
+                    // A changed line keeps its label for the moment it takes to read it again. A new page does not.
+                    val wrong = up.count { o -> known.lines.none { it.text == o.text && it.top == o.top && it.left == o.left } }
+                    if (known.bands.isEmpty() || up.isEmpty() || wrong > 3) show(known.lines, at)
+                    // But an old price must not stand there while a slow reading goes on.
+                    else if (wrong > 0) main.postDelayed({ if (live && gen == generation && reading == gen && overlay?.lines === up) show(known.lines, at) }, 250)
+                    reading = gen
+                    // Only the newest picture waits its turn; each one is 10 MB.
+                    waiting.getAndSet(Job(b) {
+                        val ok = runCatching { read(b, scan, known, up, at, gen, rev, app) }.isSuccess
+                        if (ok) b.recycle() // after a failure the reader may still be looking at it
+                        main.post {
+                            if (reading == gen) reading = 0
+                            if (ok) failed = 0 else if (live && gen == generation) { show(known.lines, at); if (failed++ < 2) schedule(1000) } // never leave an old price up
+                            if (again && live) { again = false; schedule(0) }
+                        }
+                    })?.picture?.recycle()
+                    Lens.work.execute { waiting.getAndSet(null)?.run?.invoke() }
                 }
             }
         }
-        if (Build.VERSION.SDK_INT >= 34 && window != null) {
-            takeScreenshotOfWindow(window.id, Lens.grab, callback(done)) // does not include our own labels
-        } else {
-            at.setEmpty()
+        if (!old) takeScreenshotOfWindow(window!!.id, Lens.grab, callback(done)) // does not include our own labels
+        else {
             clearOverlay()
             bubble?.visibility = View.INVISIBLE
             main.postDelayed({
@@ -212,24 +234,49 @@ class LensService : AccessibilityService() {
         }
     }
 
-    /** Averages of about 4x4 pixels, fine enough that one changed digit in a price is noticed. */
-    private fun grid(b: Bitmap): IntArray {
-        val half = Bitmap.createScaledBitmap(b, COLS * FINE * 2, ROWS * FINE * 2, true)
-        val s = Bitmap.createScaledBitmap(half, COLS * FINE, ROWS * FINE, true)
-        return IntArray(s.width * s.height).also { s.getPixels(it, 0, s.width, 0, 0, s.width, s.height) }
-    }
-
-    private fun changes(a: IntArray, b: IntArray) = BooleanArray(COLS * ROWS).also { out ->
-        for (i in a.indices) if (a[i] != b[i] &&
-            abs(Color.red(a[i]) - Color.red(b[i])) + abs(Color.green(a[i]) - Color.green(b[i])) + abs(Color.blue(a[i]) - Color.blue(b[i])) > 60)
-            out[i / (COLS * FINE) / FINE * COLS + i % (COLS * FINE) / FINE] = true
+    /** Reads the parts that are new, then shows everything together. */
+    private fun read(b: Bitmap, scan: Scan, known: Known, up: List<Line>, at: Rect, gen: Int, rev: Int, app: String?) {
+        val fresh = mutableListOf<Line>()
+        // The app's own text corrects misread characters. Asking for it can be slow just after a scroll, so both go at once.
+        val asked = if (known.bands.isEmpty() || at.left != 0 || at.top != 0) null else tree.submit(java.util.concurrent.Callable { nodes() })
+        val boxes by lazy { runCatching { asked?.get(500, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull().orEmpty() }
+        for (band in known.bands) {
+            if (gen != generation) return
+            val whole = band.last - band.first > b.height * 9 / 10
+            fresh += Lens.read(Shot(b, "", emptyList()), band.takeIf { !whole }) { boxes }.filter { !it.state.startsWith("icon") && (whole || Lens.whole(it, band, b.height)) }
+        }
+        if (gen != generation) return
+        val all = (known.lines + Frames.settle(up, fresh.filter { n -> known.lines.none { TextLogic.overlaps(it, n) } })).mapIndexed { i, l -> l.copy(id = i + 1) }
+        val keep = app != null && Lens.mayKeep(app) && (Lens.store.trip || alone())
+        // Known words appear at once; the rest fill in together.
+        Lens.translateLocal(all, instant = true) { gen == generation }
+        fun publish() { val now = all.map { it.copy() }; main.post { if (live && gen == generation && rev == revision) show(now, at) } }
+        val missing = all.count { it.source == Source.NONE && TextLogic.hasHan(it.text) }
+        if (missing !in 1..4) publish() // a few are ready so soon that the Chinese would only flash through
+        if (missing > 0) { Lens.translateLocal(all, keep = keep, progress = ::publish) { gen == generation }; publish() }
+        if (rev != revision || gen != generation && all.any { it.english == null }) return
+        frames.add(Frame(scan, all), again = frameOf == gen)
+        // Only what stayed long enough to be read is worth remembering. A ticking clock is nothing new.
+        val first = frameOf != gen
+        if (first) noted.clear()
+        val news = all.any { TripLogic.still(it.text) !in noted }
+        if (news && app != null) main.postDelayed({
+            if (!live || gen != generation) return@postDelayed
+            noted += all.map { TripLogic.still(it.text) }
+            Lens.trip.saw(app, all)
+            if (first && Lens.store.autoImprove && (Build.VERSION.SDK_INT >= 34 || alone()) && !Lens.isPrivate(app) && Lens.llm.spare) Lens.net.execute {
+                if (gen != generation || runCatching { Lens.improve(all, app, auto = true) }.getOrNull() == null) return@execute
+                val now = all.map { it.copy() }
+                main.post { if (live && gen == generation) overlay?.takeIf { it.ring == null }?.let { o -> show(o.lines.map { l -> now.firstOrNull { it.text == l.text }?.let { l.copy(english = it.english, source = it.source) } ?: l }, Rect(o.dx, o.dy, 0, 0)) } }
+            }
+        }, 1500)
+        frameOf = gen
     }
 
     // ---- capture on demand ---------------------------------------------------------------------
 
     private fun capture(attempt: Int = 0) {
         generation++ // live work must not hold this up
-        lastGrid = null; dirty = null
         clearOverlay()
         bubble?.visibility = View.INVISIBLE
         // Give the compositor time to drop the bubble before the picture is taken.
@@ -241,11 +288,11 @@ class LensService : AccessibilityService() {
                 }
                 showBubble(!Front.showing)
                 if (b == null) { toast("Could not read this screen (error $error)"); return@callback }
-                val app = rootInActiveWindow?.packageName?.toString() ?: current
+                val app = rootInActiveWindow?.packageName?.toString() ?: current; val alone = alone()
                 Lens.work.execute {
                     val nodes = runCatching { nodes() }.getOrDefault(emptyList())
                     main.post {
-                        Lens.pending = Shot(b, app, nodes)
+                        Lens.pending = Shot(b, app, nodes, alone = alone)
                         startActivity(Intent(this, LensActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
                     }
@@ -289,13 +336,18 @@ class LensService : AccessibilityService() {
 
     // ---- overlays ------------------------------------------------------------------------------
 
-    private fun showLabels(lines: List<Line>, at: Rect) {
-        // Reuse the layer that is up: taking it down and adding another blanks every label for a moment.
+    /** Puts these labels up. The layer itself stays, since taking it down and adding another blanks every label for a moment. */
+    private fun show(lines: List<Line>, at: Rect) {
+        val now = SystemClock.uptimeMillis()
+        sliding.values.removeAll { now - it > QUIET - 10 }
+        val fit = if (sliding.isEmpty()) lines else lines.filterNot { l -> sliding.keys.any { it.intersects(l.left + at.left, l.top + at.top, l.right + at.left, l.bottom + at.top) } }
+        if (fit.size < lines.size) { main.removeCallbacks(slid); main.postDelayed(slid, QUIET + 40) } // put them back once the banner rests
+        val hole = bubble?.p?.let { p -> Rect(p.x, p.y, p.x + p.width, p.y + p.height) }
         val up = overlay?.takeIf { it.ring == null }
-        if (up == null) clearOverlay()
+        if (up == null) { if (fit.isEmpty()) return; clearOverlay() }
         val o = up ?: Overlay(this)
-        o.lines = lines; o.dx = at.left; o.dy = at.top
-        o.hole = bubble?.p?.let { p -> Rect(p.x, p.y, p.x + p.width, p.y + p.height) }
+        if (up != null && o.lines == fit && o.dx == at.left && o.dy == at.top && o.hole == hole) return
+        o.lines = fit; o.dx = at.left; o.dy = at.top; o.hole = hole
         o.invalidate()
         if (up == null) { overlay = o; addOverlay(o) }
     }
@@ -335,10 +387,8 @@ class LensService : AccessibilityService() {
 
     private fun ring(r: Rect) {
         clearOverlay()
-        lastGrid = null; dirty = null
         val o = Overlay(this).also { it.ring = r }
         overlay = o
-        settleUntil = System.currentTimeMillis() + 500 // the app underneath is still coming back
         addOverlay(o)
         listen(true)
         main.postDelayed({ if (overlay === o) clearOverlay() }, 10_000)
@@ -346,6 +396,9 @@ class LensService : AccessibilityService() {
 
     fun showBubble(on: Boolean) { if (!on && live) clearOverlay() // labels for the app behind do not belong on our own page
         bubble?.visibility = if (on && !locked) View.VISIBLE else View.INVISIBLE }
+
+    fun forget() { revision++; frames.clear() }
+    fun renamed(zh: String, en: String) = frames.renamed(zh, en)
 
     private fun addOverlay(v: View) = wm.addView(v, params(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.FLAG_NOT_TOUCHABLE))
 
@@ -455,9 +508,8 @@ class LensService : AccessibilityService() {
     }
 
     companion object {
-        private const val COLS = 54
-        private const val ROWS = 120
-        private const val FINE = 5
+        private const val GAP = 350L // Android allows a picture every 333 ms
+        private const val QUIET = 160L // scroll events come about every 120 ms while a page moves
 
         var instance: LensService? = null
             private set

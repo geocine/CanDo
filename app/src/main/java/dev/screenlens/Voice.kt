@@ -121,10 +121,10 @@ class Ears(private val on: Activity) {
 }
 
 /** One large button that turns speech into text and uses it at once, for cold or gloved hands. */
-class Dictation(private val on: Activity, private val ui: Ui, private val label: String, private val start: () -> Unit, private val partial: (String) -> Unit, private val trouble: (String) -> Unit, private val got: (String) -> Unit) {
+class Dictation(private val on: Activity, private val ui: Ui, private val label: String, private val start: () -> Unit, private val partial: (String) -> Unit, private val trouble: (String) -> Unit, private val got: (String) -> Unit, private val color: Int = Ui.ACCENT, private val icon: Int = R.drawable.ic_mic, private val language: () -> String = { Ears.english }) {
     private val ears = Ears(on)
     private var asking: Dialog? = null
-    val button = ui.button(label, Ui.ACCENT) { press() }.apply { minHeight = ui.dp(64); minimumHeight = ui.dp(64); visibility = if (ears.possible) View.VISIBLE else View.GONE }
+    val button = ui.pictured(label, icon, color) { press() }.apply { minHeight = ui.dp(64); minimumHeight = ui.dp(64); visibility = if (ears.possible) View.VISIBLE else View.GONE }
     val possible get() = ears.possible
     val listening get() = ears.listening
 
@@ -133,8 +133,8 @@ class Dictation(private val on: Activity, private val ui: Ui, private val label:
         start()
         button.text = "Getting ready…"
         fun hearing() { button.text = "Listening…\nTap to finish" }
-        ears.listen(Ears.english, { hearing(); partial(it) }, { hearing(); button.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }) { t, why ->
-            button.text = label
+        ears.listen(language(), { hearing(); partial(it) }, { hearing(); button.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }) { t, why ->
+            ui.words(button, label, icon)
             if (t.isEmpty()) trouble(why) else if (t.size == 1 && why.isEmpty()) got(t[0]) else which(t)
         }
     }
@@ -159,6 +159,6 @@ class Dictation(private val on: Activity, private val ui: Ui, private val label:
         d.show()
     }
 
-    fun stop() { ears.cancel(); asking?.dismiss(); asking = null; button.text = label }
+    fun stop() { ears.cancel(); asking?.dismiss(); asking = null; ui.words(button, label, icon) }
     fun close() { stop(); ears.close() }
 }

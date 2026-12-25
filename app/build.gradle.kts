@@ -10,8 +10,8 @@ android {
         applicationId = "dev.screenlens"
         minSdk = 30
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.5"
+        versionCode = 11
+        versionName = "1.6"
     }
     // x86_64 is only for the emulator; drop it with -Pphone for a smaller APK.
     defaultConfig.ndk.abiFilters += if (project.hasProperty("phone")) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")
@@ -34,6 +34,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1") // bundled model, no Play download
     implementation("com.google.mlkit:translate:17.0.3")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0") // runs the AI on the phone
     implementation("androidx.camera:camera-camera2:1.3.4")
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")

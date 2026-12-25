@@ -102,8 +102,8 @@ class LensActivity : Activity() {
             view.translated = !view.translated
             original.text = if (view.translated) "Show original" else "Show English"
         }
-        list = small("List") { openList() }
-        write = small("Reply") { reply() }.apply { visibility = View.GONE }
+        list = ui.picture(small("") { openList() }, R.drawable.ic_list, "List")
+        write = ui.picture(small("") { reply() }, R.drawable.ic_reply, "Reply").apply { visibility = View.GONE }
         val writeAnywhere = ui.button("Write a reply") { reply() }
         next = ui.button("What do I tap next?") { next() }
         val say = ui.button("Say it in Chinese") {
@@ -120,7 +120,7 @@ class LensActivity : Activity() {
         val chips = LinearLayout(this).apply { (listOf(showMe) + ask + improve + writeAnywhere + say + original + fresh).forEach { addView(it, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) }) } }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = ui.box(Color.argb(246, 24, 26, 32), 20, Ui.LINE)
+            background = ui.box(Ui.PANEL, 20, Ui.LINE)
             setPadding(dp(16), dp(14), dp(16), dp(14))
             isClickable = true // touches here are not for the picture
             visibility = View.GONE
@@ -129,25 +129,27 @@ class LensActivity : Activity() {
                 override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(dp(180), View.MeasureSpec.AT_MOST))
             }.apply { addView(out) })
             addView(note)
+            addView(ui.brain(), LinearLayout.LayoutParams(-1, -2))
             addView(chipRow.apply { isHorizontalScrollBarEnabled = false; addView(chips) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             addView(goal, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
             addView(mic.button, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        mode = small("Circle") {
+        mode = small("") {
             view.circling = !view.circling
             ui.paint(mode, if (view.circling) Ui.ACCENT else GLASS, 14, Ui.LINE)
             if (view.circling) showPanel(false)
         }
-        full = small("Ask") { showPanel(panel.visibility != View.VISIBLE) }
+        ui.picture(mode, R.drawable.ic_lasso, "Circle")
+        full = small("Ask") { showPanel(panel.visibility != View.VISIBLE); if (panel.visibility == View.VISIBLE) Lens.llm.wake() }
         val bar = LinearLayout(this).apply {
-            listOf(full, mode, list, write, small("Close") { finish() }).forEachIndexed { i, b ->
+            listOf(full, mode, list, write, ui.picture(small("") { finish() }, R.drawable.ic_close, "Close")).forEachIndexed { i, b ->
                 b.setPadding(dp(4), 0, dp(4), 0); b.maxLines = 1
-                addView(b, LinearLayout.LayoutParams(0, dp(48), 1f).apply { if (i > 0) marginStart = dp(8) })
+                addView(b, LinearLayout.LayoutParams(if (b === full) dp(104) else dp(60), dp(48)).apply { if (i > 0) marginStart = dp(8) })
             }
         }
         // The picture covers the whole display, pixel for pixel, so it looks like the app itself with English on it.
         val controls = FrameLayout(this).apply {
-            addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(10)) })
+            addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(12), 0, dp(12), dp(10)) })
             addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(8), dp(8), dp(8), dp(68)) })
             setOnApplyWindowInsetsListener { v, x ->
                 val i = x.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
@@ -229,7 +231,7 @@ class LensActivity : Activity() {
                 if (found !== quick) { lines = found; view.swap(found) }
                 view.invalidate(); enable(true)
                 if (read.isFailure || found.isEmpty() || (missing > 0 && !Lens.modelReady)) showPanel(true)
-                list.text = if (s.photo && TextLogic.dishes(found, s.tilt).count { it.price != null } >= 2) "Menu" else "List"
+                if (s.photo && TextLogic.dishes(found, s.tilt).count { it.price != null } >= 2) { list.foreground = null; list.text = "Menu"; list.contentDescription = "Menu" } else ui.picture(list, R.drawable.ic_list, "List")
                 if (!mic.listening) out.text = when { // not over what is being said
                     read.isFailure -> "Reading the text failed. You can still press Look at picture."
                     found.isEmpty() -> if (s.picked) "No text found in this picture." else if (s.photo) "No text found. Try again closer, with more light and less shine." else "No text found. If the screen looks black, this app blocks screenshots."
@@ -240,7 +242,8 @@ class LensActivity : Activity() {
                     missing > 0 && !Lens.modelReady -> "$missing items not translated: the offline model is not installed"
                     else -> "Translated on the phone. Nothing sent."
                 }
-                if (Lens.store.autoImprove && !Lens.isChat(s.app) && Lens.llm.configured && found.isNotEmpty()) improveNow()
+                Lens.trip.saw(place(s), found)
+                if (Lens.store.autoImprove && !Lens.isPrivate(s.app) && !s.picked && s.alone && Lens.llm.spare) improveNow(auto = true)
             }
         }
     }
@@ -277,18 +280,27 @@ class LensActivity : Activity() {
         if (sel.isEmpty() && !view.hasLoop) { // a tap on nothing clears the view
             out.text = "Tap or circle something, or say what you want to do."; showPanel(false); return
         }
+        Lens.llm.wake()
         showPanel(true, sel.maxByOrNull { it.bottom } ?: view.loopLine())
         if (sel.isEmpty()) { out.text = if (view.hasLoop) "No text in there. Press “What is this?” to send a small picture of it." else "Nothing selected"; return }
         out.text = sel.take(12).joinToString("\n") { if (it.english == null || it.english == it.text) it.text else "${it.text}  →  ${it.english}" }
     }
 
-    private fun improveNow() {
+    private fun place(s: Shot) = s.app.ifEmpty { if (s.picked) "picture" else if (s.photo) "photo" else "" }
+
+    private fun improveNow(auto: Boolean = false) {
         val id = run
-        enable(false); note.text = "Improving…"
+        val only = view.selected.filter { TextLogic.hasHan(it.text) }
+        if (!auto) enable(false) // nobody waits for what they did not ask for
+        note.text = "Improving…"
+        val s = shot; val these = only.ifEmpty { lines } // of this screen, whatever is open by the time it is sent
         Lens.net.execute {
-            val r = runCatching { Lens.improve(lines, shot?.app.orEmpty(), keep = shot?.picked != true) }
+            if (id != run) return@execute
+            val r = runCatching { Lens.improve(these, s?.app.orEmpty().ifEmpty { "photo" }, keep = s?.picked != true, picked = only.isNotEmpty(), auto = auto) }
             ui(id) {
-                enable(true); view.invalidate()
+                if (!auto) enable(true)
+                view.invalidate()
+                if (auto) { if (note.text == "Improving…") note.text = r.getOrNull()?.let { usage("text only", it) } ?: "Translated on the phone."; Lens.trip.saw(place(shot ?: return@ui), lines); return@ui }
                 if (view.selected.isNotEmpty() && lastQuestion == null) onSelection()
                 note.text = r.fold({ if (it == null) "Already as good as it gets. Nothing sent." else usage("text only", it) }, { it.message ?: "Failed" })
             }
@@ -323,8 +335,9 @@ class LensActivity : Activity() {
         }
         lastQuestion = question
         enable(false); showMe.visibility = View.GONE; view.target = null
-        out.text = head + "Thinking…"; note.text = ""; caution(null)
+        out.text = head + if (Lens.llm.quick) "Thinking…" else "Thinking… The AI on this phone needs about 10 seconds to start."; note.text = ""; caution(null)
         val snapshot = lines
+        val circled = view.selected.filter { TextLogic.hasHan(it.text) && it.english != null }.take(8).associate { it.id to it.english!! }
         Lens.net.execute {
             val r = runCatching {
                 val pic: Bitmap?; val about: String
@@ -334,27 +347,31 @@ class LensActivity : Activity() {
                     pic = Lens.picture(s.bitmap, snapshot, Rect(loop).apply { inset(-m, -m) }, 512)
                     about = "is the circled part, centred at ${100 * loop.centerX() / s.bitmap.width},${100 * loop.centerY() / s.bitmap.height}"
                 } else { pic = Lens.picture(s.bitmap, snapshot, Rect(0, 0, s.bitmap.width, s.bitmap.height), 1000); about = "is the whole screen" }
-                Lens.llm.ask(question, if (s.picked) "none. This is a saved picture, maybe a screenshot, so nothing can be tapped" else if (s.photo) "none. This is a camera photo of a menu, sign, receipt or package, so nothing can be tapped" else s.app, TextLogic.encodeScreen(snapshot, s.bitmap.width, s.bitmap.height), selected, Task.goal, Task.history, pic, about)
+                Lens.llm.ask(question, if (s.picked) "none. This is a saved picture, maybe a screenshot, so nothing can be tapped" else if (s.photo) "none. This is a camera photo of a menu, sign, receipt or package, so nothing can be tapped" else s.app, TextLogic.encodeScreen(snapshot, s.bitmap.width, s.bitmap.height), selected, Task.goal, Task.history, pic, about, circled, snapshot)
             }
             ui(id) {
                 enable(true)
                 r.fold({ (a, reply) ->
+                    // The AI saw that a label was wrong: put it right here and for next time.
+                    val better = a.labels.count { (i, en) -> i in circled && snapshot.firstOrNull { it.id == i }?.let { l -> Lens.correct(l, en, s.app.ifEmpty { "photo" }, !s.picked) } == true }
+                    if (better > 0) view.invalidate()
                     val target = snapshot.firstOrNull { it.id == a.targetId }
                     val moved = view.selected.map { it.id } != selected
                     caution(a.warning ?: if (target != null && TextLogic.spendsMoney(target.text)) PAYS else null)
                     out.text = (if (moved) "About what you had circled before:\n" else "") + head + a.text +
                         (if (a.needsImage && !sendPicture) "\n\nPress “Look at picture” for a surer answer." else "")
-                    note.text = usage(if (sendPicture) "text and a picture" else "text only", reply)
+                    note.text = (if (better > 0) "Label corrected and saved · " else "") + usage(if (sendPicture) "text and a picture" else "text only", reply)
                     view.target = target; showPanel(true, target)
                     showMe.visibility = if (view.target != null && LensService.instance != null && !s.photo) View.VISIBLE else View.GONE
                     chipRow.post { chipRow.smoothScrollTo(0, 0) } // Show me where is the first button
                     Task.remember(question, a.text)
+                    Lens.trip.asked(place(s), question, a.text)
                 }, { out.text = head + (it.message ?: "Something went wrong.") })
             }
         }
     }
 
-    private fun usage(what: String, r: Reply) = "Sent $what · ${r.tokens} tokens · ${r.via} · ${Lens.store.tokensToday} today"
+    private fun usage(what: String, r: Reply) = r.note(what) + if (r.fromPhone) "" else " · ${Lens.store.tokensToday} today"
 
     private fun pointAtTarget() {
         val t = view.target ?: return
@@ -365,7 +382,7 @@ class LensActivity : Activity() {
 
     companion object {
         var visible = false
-        private val GLASS = Color.argb(228, 10, 11, 14)
+        private val GLASS = Color.rgb(24, 26, 32)
         private const val PAYS = "This may spend money or start a subscription. Check the amount first."
     }
 }
@@ -469,7 +486,8 @@ class LensView(ctx: Context, private val onSelect: () -> Unit) : View(ctx) {
         c.drawBitmap(b, all, photo)
         if (translated) RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()).let { all.mapRect(it); labels.draw(c, lines, it.left, it.right, scale() / start, unit(), ::box) }
         stroke.color = Ui.ACCENT; stroke.strokeWidth = 2 * d
-        selected.forEach { c.drawRoundRect(box(it).apply { inset(-3 * d, -3 * d) }, 5 * d, 5 * d, stroke) }
+        selected.forEach { l -> // around the words shown, which can be wider than the Chinese was
+            c.drawRoundRect(box(l).apply { if (translated) labels.placed.firstOrNull { it.first === l }?.let { union(it.second) }; inset(-4 * d, -4 * d) }, 6 * d, 6 * d, stroke) }
         if (loop.size > 1) {
             val p = Path()
             loop.forEachIndexed { i, (x, y) -> if (i == 0) p.moveTo(x, y) else p.lineTo(x, y) }

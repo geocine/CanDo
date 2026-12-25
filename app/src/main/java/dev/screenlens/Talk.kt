@@ -34,8 +34,7 @@ class TalkActivity : Activity() {
     private lateinit var them: Button
     private lateinit var auto: Button
     private lateinit var smart: Button
-    private val useAi get() = Lens.store.talkAi && Lens.llm.configured
-    private fun Button.tight() = apply { setPadding(ui.dp(4), 0, ui.dp(4), 0) }
+    private val useAi get() = Lens.store.talkAi && Lens.llm.usable
     private lateinit var type: EditText
     private val talk = mutableListOf<Said>() // in memory only
     private var fixing: Said? = null // the line whose words are being corrected
@@ -49,24 +48,28 @@ class TalkActivity : Activity() {
         super.onCreate(s)
         with(ui) {
             val head = column().apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }
-            head.put(text("Talk", 26f, bold = true))
-            status = head.put(text("", 15f, Ui.MUTED).apply { minLines = 1; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, 4)
+            val book = icon(R.drawable.ic_list, "Phrases") { startActivity(Intent(this@TalkActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) }
+            auto = icon(R.drawable.ic_turns, "Take turns") { turns = !turns; paint(); status.text = if (turns) "Taking turns: after each translation, the other person's turn starts by itself." else "Taking turns is off." }
+            smart = icon(R.drawable.ic_spark, "Use AI") {
+                Lens.store.talkAi = !Lens.store.talkAi; paint()
+                status.text = if (Lens.store.talkAi) if (Lens.store.phoneOnly) "Better wording from the AI on this phone. Nothing is sent." else "AI is on: better wording. Each sentence and the two before it go to your AI, about 150 tokens." else "AI is off. Works offline. Nothing is sent."
+            }
+            head.put(if (Lens.llm.usable) head("Talk", book, auto, smart) else head("Talk", book, auto))
+            status = head.put(text("", 15f, Ui.MUTED).apply { minLines = 1; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, 10)
             get = head.put(button("Download Chinese speech", Ui.ACCENT) {
                 get.isEnabled = false
                 ears.download(Ears.CHINESE) { p -> if (isDestroyed) Unit else if (p.isEmpty()) check() else { status.text = p; get.isEnabled = !p.startsWith("Downloading") } }
             }).apply { visibility = View.GONE }
-            head.put(LinearLayout(context()), 12).apply {
-                addView(button("Phrases") { startActivity(Intent(context, PhrasesActivity::class.java)) }.tight(), LinearLayout.LayoutParams(0, -2, 1f))
-                auto = button("Take turns") { turns = !turns; paint(); status.text = if (turns) "After each translation, the other person's turn starts by itself." else "" }.tight()
-                addView(auto, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
-                smart = button("Use AI") {
-                    Lens.store.talkAi = !Lens.store.talkAi; paint()
-                    status.text = if (Lens.store.talkAi) "Better wording when online. Each sentence and the two before it go to your AI, about 150 tokens." else "Works offline. Nothing is sent."
-                }.tight()
-                if (Lens.llm.configured) addView(smart, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
-            }
+            if (Lens.store.talkAi) head.put(brain(), 4)
             rows = column().apply { setPadding(dp(16), dp(8), dp(16), dp(16)) }
-            rows.put(text("Press I speak and talk in English. The phone says it in Chinese.\n\nThen hold it out and press 点这里说中文 for their answer. You see and hear it in English.\n\nA noisy street or a strong accent makes mistakes, so read what it heard. Tap a line to correct it.", 16f, Ui.MUTED))
+            for ((res, color, words) in listOf(Triple(R.drawable.ic_mic, Ui.ACCENT, "Press I speak and talk in English. The phone says it in Chinese."),
+                Triple(R.drawable.ic_talk, Ui.CORAL, "Hold it out and press 请说中文. You see and hear their answer in English."),
+                Triple(R.drawable.ic_edit, Ui.SKY, "Noise and accents make mistakes, so read what it heard. Tap a line to correct it.")))
+                rows.put(row(), 20).apply {
+                    gravity = Gravity.TOP
+                    addView(badge(res, color, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+                    addView(text(words, 16f, Ui.MUTED), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
+                }
             scroll = ScrollView(context()).apply { addView(rows) }
             type = style(EditText(context())).apply {
                 hint = "Or type, in English or Chinese"
@@ -83,13 +86,12 @@ class TalkActivity : Activity() {
                     true
                 }
             }
-            me = button("I speak\nEnglish", Ui.ACCENT) { listen(true) }.apply { minHeight = dp(76) }
-            them = button("点这里说中文\nThey speak", Ui.CORAL) { listen(false) }.apply { minHeight = dp(76) }
+            me = button("", Ui.ACCENT) { listen(true) }.apply { minHeight = dp(84); textSize = 17f * Lens.store.textScale }
+            them = button("", Ui.CORAL) { listen(false) }.apply { minHeight = dp(84); textSize = 17f * Lens.store.textScale }
             val bar = column().apply { setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Ui.PANEL) }
             bar.put(type)
-            bar.put(LinearLayout(context()), 10).apply {
-                addView(me, LinearLayout.LayoutParams(0, -2, 1f)); addView(them, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) })
-            }
+            for (b in listOf(me, them)) b.setPadding(dp(4), dp(8), dp(4), dp(8))
+            bar.put(two(me, them), 10)
             setContentView(LinearLayout(context()).apply {
                 orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(Ui.BACK)
                 addView(head); addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f)); addView(bar)
@@ -140,9 +142,9 @@ class TalkActivity : Activity() {
     private var mine = true
     private fun paint() {
         val on = ears.listening
-        me.text = if (on && mine) "Listening…\nTap to finish" else "I speak\nEnglish"
-        them.text = if (on && !mine) "请说话，说完点这里\nTap to finish" else "点这里说中文\nThey speak"
-                ui.paint(auto, if (turns) Ui.ACCENT else Ui.RAISED)
+        if (on && mine) { me.text = "Listening…\nTap to finish"; me.contentDescription = null } else ui.tall(me, "I speak", "English", R.drawable.ic_mic)
+        if (on && !mine) { them.text = "请说话，说完点这里\nTap to finish"; them.contentDescription = null } else ui.tall(them, "请说中文", "They speak", R.drawable.ic_mic)
+        ui.paint(auto, if (turns) Ui.ACCENT else Ui.RAISED)
         ui.paint(smart, if (useAi) Ui.ACCENT else Ui.RAISED)
     }
 
@@ -183,26 +185,34 @@ class TalkActivity : Activity() {
         status.text = "Translating…"
         val id = ++turn
         val before = earlier(if (old == null) talk else talk.takeWhile { it !== old })
-        val ask = if (useAi) Lens.net.submit(java.util.concurrent.Callable { Lens.llm.interpret(t, who, before).first }) else null
+        val known = TextLogic.phrase(t, Lens.phrases) != null // written by hand, so no AI is needed or better
+        if (useAi && !known) Lens.llm.wake() // for the sentences after this one
+        val ask = if (useAi && !known && (Lens.llm.quick || Lens.llm.remembers(t, who, before))) Lens.net.submit(java.util.concurrent.Callable { Lens.llm.interpret(t, who, before).first }) else null
+        val patience = (if (Lens.llm.ready) Lens.llm.patience else 5_000) + if (Lens.brain.awake) 3_000 else 0
         Lens.work.execute {
-            // Six seconds is as long as two people will stand and wait.
-            val smart = ask?.let { runCatching { it.get(6, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull() }
+            // Six seconds is as long as two people will stand and wait; less when the connection is usually quick.
+            val smart = ask?.let { runCatching { it.get(patience, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull() ?: null.also { _ -> it.cancel(true) } }
             val r = if (smart != null) Result.success(smart to false) else runCatching { Lens.interpret(t, who) }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 r.fold({ (other, readyMade) ->
-                    if (id == turn) status.text = if (ask != null && smart == null) "AI not reachable. The phone translated this." else ""
+                    if (id == turn) status.text = if (ask != null && smart == null) "No AI answer in time. The simple translator did this one." else ""
                     val line = Said(who, t, other)
                     if (talk.isEmpty()) rows.removeAllViews()
                     if (old != null) { talk -= old; cards.remove(old)?.let(rows::removeView) }
                     talk += line
+                    Lens.trip.note("Talk", t, (if (who) "Me: " else "They: ") + "$t = $other", join = true)
                     val means = card(line, smart != null)
-                    if (shown && id == turn) speaker.say(other, who) { next(line, id) }
+                    // A wrong price or a lost "not" is worse said aloud than read: the reader decides.
+                    if (sound(line)) { if (shown && id == turn) speaker.say(other, who) { next(line, id) } }
+                    else if (id == turn) status.text = "Check this one first, then press the speaker."
                     if (who && !readyMade) Lens.work.execute { line.back = Lens.readBack(other); runOnUiThread { if (!isDestroyed && line.other == other) means() } }
                 }, { status.text = "Could not translate. Is the offline translation installed? See the first page." })
             }
         }
     }
+
+    private fun sound(l: Said) = TextLogic.sameFigures(l.text, l.other) && TextLogic.sameNot(l.text, l.other)
 
     /** Hands-free: once it has been said, the other person's turn. */
     private fun next(line: Said, id: Int) { if (turns && shown && id == turn && line === talk.lastOrNull()) listen(!line.mine) }
@@ -212,35 +222,38 @@ class TalkActivity : Activity() {
         lateinit var show: () -> Unit
         rows.put(card(), 12).apply {
             cards[line] = this
+            if (!line.mine) background = box(Ui.RAISED, 20)
             put(text((if (line.mine) "You: " else "They: ") + line.text, 15f, Ui.MUTED).apply {
                 // Fix a word that was misheard without saying it all again.
                 contentDescription = "$text. Tap to correct it."
                 setOnClickListener { type.setText(line.text); fixing = line; type.setSelection(line.text.length); type.requestFocus(); getSystemService(InputMethodManager::class.java).showSoftInput(type, 0) }
             })
-            val big = put(text(line.other, 22f), 6)
+            val big = put(text(line.other, if (line.mine) 28f else 24f), 6) // the Chinese is held out to somebody
             val figures = put(text("⚠  The numbers may be wrong. Check: ${line.text}", 15f, Ui.WARN, true), 6)
             val back = put(text("", 14f, Ui.MUTED), 6)
             fun means() { back.text = line.back?.let { "Rough check: $it" }; back.visibility = if (line.back == null) View.GONE else View.VISIBLE
-                figures.visibility = if (TextLogic.sameFigures(line.text, line.other)) View.GONE else View.VISIBLE }
+                figures.text = (if (TextLogic.sameFigures(line.text, line.other)) "⚠  A “not” may be lost or added" else "⚠  The numbers may be wrong") + ". Check: ${line.text}"
+                figures.visibility = if (sound(line)) View.GONE else View.VISIBLE }
             show = ::means
             means()
             put(LinearLayout(context), 12).apply {
                 fun add(b: Button) = addView(b.apply { setPadding(dp(4), 0, dp(4), 0) }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (childCount > 0) marginStart = dp(8) })
-                add(button("Say again") { ears.cancel(); paint(); val id = turn; speaker.say(line.other, line.mine) { next(line, id) } })
-                if (line.mine) add(button("Show big") { Big.open(this@TalkActivity, line.other, line.text) })
-                if (Lens.llm.configured && !byAi) {
+                add(icon(R.drawable.ic_sound, "Say again") { ears.cancel(); paint(); val id = turn; speaker.say(line.other, line.mine) { next(line, id) } })
+                if (line.mine) add(icon(R.drawable.ic_big, "Show big") { Big.open(this@TalkActivity, line.other, line.text) })
+                if (Lens.llm.usable && !byAi) {
                     lateinit var better: Button
                     better = button("Ask AI") {
                         val id = turn
-                        better.isEnabled = false; better.text = "Asking…"; status.text = "Sends this sentence and the two before it."
+                        better.isEnabled = false; better.text = "Asking…"; status.text = if (Lens.llm.ready) "Sends this sentence and the two before it." else "Asking the AI on this phone. Nothing is sent."
                         val before = earlier(talk.takeWhile { it !== line })
                         Lens.net.execute {
                             val r = runCatching { Lens.llm.interpret(line.text, line.mine, before) }
                             runOnUiThread {
                                 if (isDestroyed) return@runOnUiThread
                                 r.fold({ (t, reply) ->
-                                    line.other = t; line.back = null; big.text = t; if (id == turn) status.text = ""; means(); better.text = "${reply.tokens} tokens"
-                                    if (shown && id == turn) speaker.say(t, line.mine) { next(line, id) }
+                                    line.other = t; line.back = null; big.text = t; if (id == turn) status.text = ""; means(); better.text = if (reply.fromPhone) "From phone AI" else if (reply.tokens == 0) "From AI" else "${reply.tokens} tokens"
+                                    if (line.mine) Lens.work.execute { val b = Lens.readBack(t); runOnUiThread { if (!isDestroyed && line.other == t) { line.back = b; means() } } }
+                                    if (shown && id == turn && sound(line)) speaker.say(t, line.mine) { next(line, id) }
                                 }, { better.text = "Ask AI"; better.isEnabled = true; status.text = it.message })
                             }
                         }
@@ -261,38 +274,59 @@ class PhrasesActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         with(ui) {
-            val page = column().apply { setPadding(dp(16), dp(16), dp(16), dp(32)) }
-            page.put(text("Phrases and emergency", 26f, bold = true))
-            page.put(text("Works offline. Tap a sentence to show it large and say it.", 15f, Ui.MUTED), 4)
-            page.put(card(), 16).apply {
-                put(text("Emergency numbers in mainland China", 18f, bold = true))
-                for ((n, what) in listOf("110" to "Police", "120" to "Ambulance", "119" to "Fire", "122" to "Traffic accident"))
-                    put(button("$what  $n", Color.rgb(176, 42, 34)) { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$n"))) }, 10)
-                put(text("Or ask someone nearby to call for you:", 15f, Ui.INK), 14)
-                put(button("Show: call an ambulance") { Big.open(this@PhrasesActivity, "请帮我打120叫救护车！\n我是外国人，不会说中文。", "Please call 120 for an ambulance! I am a foreigner and don't speak Chinese.") }, 10)
-                put(button("Show: call the police") { Big.open(this@PhrasesActivity, "请帮我打110报警！\n我是外国人，不会说中文。", "Please call 110 for the police! I am a foreigner and don't speak Chinese.") }, 10)
+            val page = column().apply { setPadding(dp(16), dp(4), dp(16), dp(32)) }
+            page.put(card()).apply {
+                put(row()).apply { addView(badge(R.drawable.ic_phrases, Ui.CORAL, 44), LinearLayout.LayoutParams(dp(44), dp(44))); addView(text("Emergency numbers", 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) }) }
+                fun call(n: String, what: String) = button("$n\n$what", Color.rgb(176, 42, 34)) { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$n"))) }.apply {
+                    textSize = 16f * Lens.store.textScale; minHeight = dp(76); setPadding(dp(4), dp(8), dp(4), dp(8)); contentDescription = "$what, $n"
+                    text = android.text.SpannableString(text).apply { setSpan(android.text.style.RelativeSizeSpan(1.5f), 0, 3, 0); setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, 3, 0) }
+                }
+                put(two(call("110", "Police"), call("120", "Ambulance")), 14)
+                put(two(call("119", "Fire"), call("122", "Traffic accident")), 12)
+                put(text("Or show somebody nearby:", 15f, Ui.INK), 16)
+                put(pictured("Call an ambulance for me", R.drawable.ic_big) { Big.open(this@PhrasesActivity, "请帮我打120叫救护车！\n我是外国人，不会说中文。", "Please call 120 for an ambulance! I am a foreigner and don't speak Chinese.") }, 10)
+                put(pictured("Call the police for me", R.drawable.ic_big) { Big.open(this@PhrasesActivity, "请帮我打110报警！\n我是外国人，不会说中文。", "Please call 110 for the police! I am a foreigner and don't speak Chinese.") }, 10)
                 put(text("The numbers open the dialler; you press call. A data-only SIM may not be able to call. Say or show the exact address: they may not see where you are. Operators may only speak Chinese, so ask someone nearby to talk if you can.", 14f, Ui.MUTED), 10)
             }
             page.put(card(), 16).apply {
-                put(text("Where I'm staying", 18f, bold = true))
+                put(row()).apply { addView(badge(R.drawable.ic_hotel, Ui.GOOD, 44), LinearLayout.LayoutParams(dp(44), dp(44))); addView(text("My hotel", 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) }) }
                 val box = put(style(EditText(this@PhrasesActivity)).apply {
                     hint = "Paste the hotel name and address in Chinese"; isSingleLine = false; maxLines = 4; setText(Lens.store.stay)
                     contentDescription = "Hotel name and address in Chinese"
-                }, 10)
-                put(button("Show it to a driver", Ui.ACCENT) {
+                }, 14)
+                put(pictured("Show it to a driver", R.drawable.ic_big, Ui.ACCENT) {
                     Lens.store.stay = box.text.toString().trim()
                     if (Lens.store.stay.isEmpty()) box.requestFocus() else Big.open(this@PhrasesActivity, "请带我去这个地址：\n${Lens.store.stay}", "Please take me to this address")
                 }, 10)
                 put(text("Kept on this phone only.", 14f, Ui.MUTED), 8)
                 stay = box
             }
-            for ((group, list) in Lens.phrases.groupBy { it.group }) page.put(card(), 16).apply {
+            hotel = page.getChildAt(page.childCount - 1); more = page.childCount
+            val places = mutableListOf<Pair<String, View>>("Emergency numbers" to page.getChildAt(0), "My hotel" to hotel!!)
+            for ((group, list) in Lens.phrases.groupBy { it.group }) page.put(column(), 24).apply {
+                places += group to this
                 put(text(group, 18f, bold = true))
-                for (p in list) put(button("${p.english}\n${p.zh}") { Big.open(this@PhrasesActivity, p.zh, p.english) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, 8)
+                for (p in list) put(button("") { Big.open(this@PhrasesActivity, p.zh, p.english) }.apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(10)); textSize = 16f * Lens.store.textScale
+                    text = android.text.SpannableString("${p.english}\n${p.zh}").apply { setSpan(android.text.style.ForegroundColorSpan(Ui.MUTED), p.english.length, length, 0) }
+                }, 8)
             }
-            setContentView(ScrollView(this@PhrasesActivity).apply { fitsSystemWindows = true; setBackgroundColor(Ui.BACK); addView(page) })
+            val scroll = ScrollView(this@PhrasesActivity).apply { addView(page) }
+            // Straight to what is needed: nobody scrolls through the emergencies for a bowl of noodles.
+            val jump = row().apply { setPadding(dp(16), 0, dp(8), dp(12))
+                for ((name, v) in places) addView(button(name) { scroll.smoothScrollTo(0, v.top - dp(4)) }.apply { ui.paint(this, Ui.PANEL, 24, Ui.LINE) }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) }) }
+            setContentView(column().apply {
+                fitsSystemWindows = true; setBackgroundColor(Ui.BACK)
+                addView(column().apply { setPadding(dp(16), dp(16), dp(16), dp(12)); put(head(if (intent.getStringExtra("part") == null) "Emergency" else "Phrases")); put(text("Works offline. Tap a sentence to show it large and say it.", 14f, Ui.MUTED), 8) })
+                addView(android.widget.HorizontalScrollView(this@PhrasesActivity).apply { isHorizontalScrollBarEnabled = false; addView(jump) })
+                addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            })
+            // Past the emergencies, which have a button of their own.
+            val to = when (intent.getStringExtra("part")) { "hotel" -> hotel; "phrases" -> page.getChildAt(more + 1); else -> null }
+            if (to != null) scroll.post { scroll.scrollTo(0, to.top - dp(4)) }
         }
     }
+    private var hotel: View? = null; private var more = 0
     private var stay: EditText? = null
 
     override fun onStart() { super.onStart(); Front.enter() }

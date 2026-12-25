@@ -26,7 +26,7 @@ enum class Source { NONE, GLOSSARY, CACHE, DEVICE, AI }
 
 data class Template(val key: String, val numbers: List<String>)
 
-data class Answer(val text: String, val targetId: Int?, val warning: String?, val needsImage: Boolean)
+data class Answer(val text: String, val targetId: Int?, val warning: String?, val needsImage: Boolean, val labels: Map<Int, String> = emptyMap())
 
 /** A node from the accessibility tree, reduced to what we use. */
 data class NodeBox(
@@ -94,11 +94,16 @@ object TextLogic {
         if (source.any { it in "折万亿点半成" } || numbers.toSet().size != numbers.size) return null
         val found = number.findAll(english).map { it.value }.toList()
         if (found.sorted() != numbers.sorted()) return null
+        // "Depart 7:00 AM", "2nd" and "1 person" are only right for these numbers.
+        if (Regex("(?i)\\b(?:[ap]\\.?m\\b|noon|midnight|morning|afternoon|evening|night)|\\d(?:st|nd|rd|th|[ap]m)\\b").containsMatchIn(english) || numbers.any { it == "1" }) return null
         return number.replace(english) { "{${numbers.indexOf(it.value)}}" }
     }
 
     /** Chinese has no spaces inside a phrase, so a space separates facts: "¥22 8折", "营业中  约35分钟". */
     fun segments(s: String) = s.split(Regex("""[\s|｜·]+""")).filter { it.isNotEmpty() }
+
+    /** An amount in the English that the Chinese does not have in any form. */
+    fun inventsNumbers(source: String, english: String) = english.any { it.isDigit() } && source.none { it.isDigit() || it in "零〇一二两三四五六七八九十百千万亿半" }
 
     /** False when a translation lost or changed a number, such as a price. 8折 must come back as 20, 1.2万 as 12k or 12,000. */
     fun numbersKept(source: String, english: String): Boolean {
@@ -129,6 +134,64 @@ object TextLogic {
 
     /** Labels that move money or start a subscription, whatever the AI says about them. */
     fun spendsMoney(s: String) = spends.containsMatchIn(s)
+
+    // ---- the AI on the phone: small, so what it says is checked more --------------------------------
+
+    private val risky = Regex("删除|注销|授权|确认收货|确认送达|取消订单|取消预订|清空|认证|解除|解绑|借款|贷款|分期|验证码|密码|免押|不可退|不可取消")
+    private val vague = Regex("^(?:我?已?(?:阅读并)?(?:确认|确定|同意|继续|下一步|好的?|知道了|是|允许)(?:并继续)?)+$")
+
+    /** Not a button to point somebody at on the word of a small AI: it pays, gives something away, or only says OK to one that does. */
+    fun risky(l: Line, all: List<Line>): Boolean {
+        fun bad(s: String) = spendsMoney(s) || risky.containsMatchIn(s)
+        return bad(l.text) || vague.matches(l.text.replace(" ", "")) && all.any { bad(it.text) }
+    }
+
+    /** The screen in few words: what was circled and what stands near it first, with our own English where that can be trusted. Nothing is hidden, as it stays on the phone. */
+    fun phoneScreen(lines: List<Line>, selected: List<Int>, most: Int = 1800): String {
+        val at = lines.filter { it.id in selected }
+        val order = if (at.isEmpty()) lines else lines.sortedBy { l -> at.minOf { kotlin.math.abs(it.cy - l.cy) } }
+        val out = mutableListOf<Pair<Int, String>>(); var size = 0
+        for (l in order) {
+            if (l.text.isBlank() || l.state.startsWith("icon")) continue
+            val row = "${l.id}${if (l.clickable) "*" else ""} ${l.text}" + if (hasHan(l.text) && l.english != null && l.source in setOf(Source.GLOSSARY, Source.CACHE, Source.AI)) " = ${l.english}" else ""
+            if (size + row.length > most) break
+            size += row.length + 1; out += l.id to row
+        }
+        return out.sortedBy { it.first }.joinToString("\n") { it.second }
+    }
+
+    /** Its answer ends in a line like TAP 5. */
+    fun phoneAnswer(reply: String, lines: List<Line>): Answer {
+        val tap = Regex("(?im)^\\W*TAP\\W*(\\d+).*$")
+        val id = tap.findAll(reply).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+        val target = lines.firstOrNull { it.id == id && it.state != "disabled" }
+        fun name(l: Line) = l.english?.takeIf { it != l.text }?.let { "${l.text} ($it)" } ?: l.text
+        val said = Regex("(?i)\\b(?:item|option|number|id) #?(\\d+)\\b").replace(tap.replace(reply, "").trim().replace("**", "")) { m -> lines.firstOrNull { it.id == m.groupValues[1].toInt() }?.let { "“${name(it)}”" } ?: m.value }
+        val risk = target != null && risky(target, lines)
+        val text = said.ifEmpty { if (target != null) "The item for that is ${name(target)}." else "It could not tell from this screen." }
+        return Answer(text, target?.id?.takeIf { !risk }, if (risk) "This may spend money, share your data or be hard to undo. Read it yourself before you tap." else null, false)
+    }
+
+    private val notNot = Regex("早不.{1,3}?晚不.{1,3}?|不好意思|对不起|不错|不客气|不用谢|差不多|没关系|没事|没问题|了不起|不过|不仅|不但|不同(?!意)|不舒服|不少|不久|不管|无论|(.)[不没]\\1|有没有|别人|别的|特别|分别|级别|区别|性别|类别|识别|无线|无锡|未来|不锈")
+    private val zhNot = Regex("[不没沒別别勿未]|无法|无需|无效|禁止")
+    private val zhMaybe = Regex("[不没沒別别勿未无無免禁非拒除空光完满难少缺]|停[止用运售]|错误|售罄|仅限|只")
+    private val enNot = Regex("\\b(?:not|never|cannot|nothing|none|without|no)\\b|n['’]t\\b", RegexOption.IGNORE_CASE)
+    private val enMaybe = Regex("\\b(?:not|never|cannot|nothing|nobody|none|neither|nor|without|no|un\\w+|im(?:patient|possible|proper|polite|perfect)\\w*|in(?:valid|correct|complete|sufficient|active)|non\\w*|free|refus\\w+|stop\\w*|avoid|forbid\\w*|prohibit\\w*|ban\\w*|sold|out|only|less|fail\\w*|los[et]\\w*|miss\\w*|closed|expire\\w*|wrong|few\\w*|hard\\w*|before|until|yet|too|except|instead|skip|leave|pending|later|die\\w*|away|off|sorry|rather|another|otherwise|waive\\w*|zero|disabl\\w*|declin\\w*|reject\\w*|den(?:y|ied)|keep|don|beyond)\\b|n['’]t\\b", RegexOption.IGNORE_CASE)
+
+    private val notFree = Regex("(?:(?<!免费)[不没]|无法)[^，。,；;！!？?\\s]{0,4}免")
+    private val free = Regex("\\bfree\\b", RegexOption.IGNORE_CASE)
+
+    /** False when one side plainly says "not" and the other says nothing of the kind: 仅退款 is not "No refunds". */
+    fun sameNot(a: String, b: String): Boolean {
+        val (zh, en) = if (hasHan(a)) a to b else b to a
+        val rest = notNot.replace(zh, " ")
+        if (notFree.containsMatchIn(rest) && !enMaybe.containsMatchIn(free.replace(en, " "))) return false // 不可免费取消 is not "Free cancellation"
+        return !(zhNot.containsMatchIn(rest) && !enMaybe.containsMatchIn(en)) && !(enNot.containsMatchIn(en.replace(Regex("(?i)no\\.? ?\\d+|no problem|no worries|why not|don['’]t worry"), " ")) && !zhMaybe.containsMatchIn(zh))
+    }
+
+    private val fishing = Regex("验证码|校验码|密码|转账|汇款|身份证|银行卡号|下载.{0,6}(?:APP|app|软件|应用)|共享屏幕|屏幕共享|安全账户|账户异常|解冻|保证金|刷单")
+    /** They want something a stranger should not get. For when no AI is there to notice. */
+    fun fishy(chat: List<String>, about: String) = fishing.containsMatchIn(about) || chat.any { it.startsWith("THEM") && fishing.containsMatchIn(it) }
 
     /** Offline translation writes "1, 204". */
     fun tidy(english: String) = english.replace(Regex("""(\d), (\d{3})(?!\d)"""), "$1,$2").replace("¥ ", "¥")
@@ -162,8 +225,8 @@ object TextLogic {
 
     private fun trim(d: Double) = (Math.round(d * 100) / 100.0).toString().removeSuffix(".0")
 
-    /** Short, non-personal strings only: UI labels are worth keeping, chat messages are not. */
-    fun mayPersist(s: String) = s.length <= 16 && !isSensitive(s)
+    /** Labels, names of goods and headlines are worth keeping; long messages and anything personal are not. */
+    fun mayPersist(s: String) = s.length <= 40 && !Regex("(?:\\d[ -]?){7,}").containsMatchIn(s) && !isSensitive(s)
 
     /**
      * Rebuilds spaces that OCR drops, and splits a row of separate buttons that it joins. Without this
@@ -224,17 +287,6 @@ object TextLogic {
             out += Line(out.size + 1, clean(n.label).ifEmpty { "?" }, n.left, n.top, n.right, n.bottom, true, listOf("icon", n.state).filter { it.isNotEmpty() }.joinToString(" "))
         }
         return readingOrder(out).mapIndexed { i, l -> l.copy(id = i + 1) }
-    }
-
-    /**
-     * Live labels: a line over pixels that did not change keeps its old label, so nothing flickers when only a
-     * banner moves and OCR words the rest slightly differently. [cells] marks changed cells, row by row.
-     */
-    fun steady(old: List<Line>, new: List<Line>, cells: BooleanArray, cols: Int, rows: Int, w: Int, h: Int): List<Line> {
-        val kept = old.filter { l ->
-            (l.top * rows / h..l.bottom * rows / h).none { y -> (l.left * cols / w..l.right * cols / w).any { x -> x in 0 until cols && y in 0 until rows && cells[y * cols + x] } }
-        }
-        return kept + new.filter { n -> kept.none { it.left < n.right && n.left < it.right && it.top < n.bottom && n.top < it.bottom } }
     }
 
     private val price = Regex("""(?:[¥￥]\s*\d+(?:,\d{3})*(?:\.\d+)?|\d+(?:,\d{3})*(?:\.\d+)?\s*元)(?:\s*[/／每]\s*\d*\s*[份斤例位只个串碗杯两克g盘瓶条打盅笼]+)?|时价""")
@@ -309,18 +361,6 @@ object TextLogic {
         }.distinctBy { it.id }
     }
 
-    /** The rows to read again, widened so no label on screen is cut in half. Null when nothing changed. */
-    fun band(old: List<Line>, cells: BooleanArray, cols: Int, rows: Int, h: Int): IntRange? {
-        val hit = (0 until rows).filter { y -> (0 until cols).any { cells[y * cols + it] } }
-        if (hit.isEmpty()) return null
-        var top = (hit.first() - 1) * h / rows; var bottom = (hit.last() + 2) * h / rows
-        while (true) {
-            val cut = old.firstOrNull { it.top < bottom && it.bottom > top && (it.top - 4 < top || it.bottom + 4 > bottom) } ?: break
-            top = minOf(top, cut.top - 4); bottom = maxOf(bottom, cut.bottom + 4)
-        }
-        return maxOf(0, top) until minOf(h, bottom)
-    }
-
     /** Top to bottom, then left to right. OCR order is arbitrary, and neighbours tell the model what a repeated button belongs to. */
     fun readingOrder(lines: List<Line>): List<Line> {
         val rows = mutableListOf<MutableList<Line>>()
@@ -345,7 +385,7 @@ object TextLogic {
     }
 
     /** Characters that turn a label into its opposite. */
-    private const val turns = "未已不无無免非没沒别別勿禁否停莫"
+    private const val turns = "未已不无無免非没沒别別勿禁否停莫付收退买卖買賣进出進入开关開關上下左右男女增减減加大小多少前后後早晚有冷热熱推拉内外內"
 
     /** Nearly the same length and mostly the same characters: a misread, so trust the app's own text. */
     private fun sameText(a: String, b: String): Boolean {
@@ -354,6 +394,8 @@ object TextLogic {
         if (x.isEmpty() || off > maxOf(1, maxOf(x.length, y.length) / 5)) return false
         // 未支付 and 已支付, or two different prices, are never the same text.
         if (x.filter { it.isDigit() } != y.filter { it.isDigit() } || x.filter { it in turns } != y.filter { it in turns }) return false
+        // Two characters are a button: 付款 and 退款 share half. The picture decides, not the app, which may have changed since.
+        if (minOf(x.length, y.length) <= 2 && x != y) return false
         val left = y.toMutableList()
         return x.count { left.remove(it) } * 100 >= maxOf(x.length, y.length) * if (off > 1) 70 else 50
     }
@@ -665,6 +707,7 @@ object TextLogic {
             target,
             if (o.isNull("warning")) null else o.optString("warning").ifBlank { null },
             o.optBoolean("need_image", false),
+            o.optJSONObject("labels")?.let { l -> l.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.takeIf { it in validIds }?.let { it to l.optString(k) } }.toMap() }.orEmpty(),
         )
     }
 }

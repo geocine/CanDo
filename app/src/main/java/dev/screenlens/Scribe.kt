@@ -1,0 +1,181 @@
+package dev.screenlens
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** What the speech model at home made of one sentence. */
+class Heard(val text: String, val lang: String, val doubt: String)
+class HomeError(message: String, val again: Boolean) : Exception(message)
+
+/** The speech model on the reader's own PC. Sound goes there and nowhere else, and only for recordings the reader asked to have translated. */
+class Home(private val store: Store, private val net: android.net.ConnectivityManager) {
+    enum class State { NONE, AWAY, OLD, OFF, LOADING, READY, FAILED }
+    @Volatile var state = State.AWAY; private set
+    @Volatile var why = ""; private set
+    /** The token is wrong: asking again does not help until it is changed. */
+    @Volatile var refused = false; private set
+    val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+
+    /** Set up, and allowed: the same settings that keep text on the phone keep sound here too. */
+    val allowed get() = !store.phoneOnly && store.route != "direct" && store.relayUrl.isNotEmpty() && store.relayToken.isNotEmpty() && Llm.allowedRelay(store.relayUrl)
+    val works get() = allowed && state != State.OLD && state != State.FAILED && net.activeNetwork != null
+
+    private var stuck = false // set up wrongly, so nobody is asking again
+    private fun now(s: State, w: String = "") {
+        val new = s != state || w != why; state = s; why = w; if (new) Lens.main.post { watchers.forEach { it() } }
+        if (s == State.OLD || refused) stuck = true else if (stuck && s != State.AWAY && s != State.FAILED) { stuck = false; Lens.scribe.kick() }
+    }
+    private fun read(o: JSONObject?) = if (o == null) now(State.OLD) else when (o.optString("state")) {
+        "ready" -> now(State.READY); "loading" -> now(State.LOADING); "off" -> now(State.OFF); "failed" -> now(State.FAILED, o.optString("why")); else -> now(State.OLD)
+    }
+
+    /** Blocking. */
+    fun look() { if (!allowed) now(State.NONE) else try { read(call("/health", null).optJSONObject("speech")) } catch (_: HomeError) {} }
+    /** Load it before it is needed, or give the memory back. Blocking. */
+    fun load(on: Boolean) { if (allowed) try { read(call("/speech", """{"load":$on}""".toByteArray()).optJSONObject("speech")) } catch (_: HomeError) {} }
+
+    /** One sentence of sound. Blocking. */
+    fun hear(sound: ByteArray, before: String): Heard {
+        if (!allowed) throw HomeError("The home PC is not set up.", false)
+        val o = call("/hear", sound, before, 60_000)
+        now(State.READY)
+        val text = TextLogic.heard(o.optString("text").trim())
+        return TapeLogic.judge(text, o.optString("language"), o.optDouble("sure", 1.0), o.optBoolean("odd"), o.optJSONArray("unsure")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList())
+    }
+
+    private fun call(path: String, body: ByteArray?, before: String = "", patience: Int = 6_000): JSONObject {
+        val c = URL(store.relayUrl + path).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 5_000; c.readTimeout = patience; c.instanceFollowRedirects = false
+            c.setRequestProperty("Authorization", "Bearer ${store.relayToken}")
+            if (body != null) {
+                c.requestMethod = "POST"; c.doOutput = true; c.setFixedLengthStreamingMode(body.size)
+                c.setRequestProperty("Content-Type", if (path == "/hear") "audio/aac" else "application/json")
+                if (before.isNotEmpty()) c.setRequestProperty("X-Before", URLEncoder.encode(before, "UTF-8").replace("+", "%20"))
+                c.outputStream.use { it.write(body) }
+            }
+            val status = c.responseCode; refused = status == 401
+            val text = (if (status < 400) c.inputStream else c.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty() // read to the end, so the line stays open for the next one
+            if (status == 200) return JSONObject(text)
+            val said = runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrDefault("error $status")
+            when (status) { 404 -> { now(State.OLD); throw HomeError("The home PC does not know speech yet. Update the relay.", false) }
+                401 -> { now(State.FAILED, "The home PC token is wrong."); throw HomeError("The home PC token is wrong.", false) }
+                503 -> now(if ("not set up" in said) State.OLD else State.FAILED, said) }
+            throw HomeError(said, status != 400)
+        } catch (e: IOException) { c.disconnect(); now(State.AWAY); throw HomeError("The home PC cannot be reached.", true) }
+        catch (e: org.json.JSONException) { throw HomeError("Unreadable reply.", true) }
+    }
+}
+
+/** The parts that decide something. Pure, so they can be tested. */
+object TapeLogic {
+    /** Below [POOR] the model is mostly guessing, as it does with wind or several voices at once. Better to say so than to show a fluent invention. */
+    fun judge(text: String, lang: String, sure: Double, odd: Boolean, unsure: List<String>): Heard {
+        if (text.none { it.isLetterOrDigit() }) return Heard("", lang, "")
+        if (sounds.matches(text.filter { it.isLetterOrDigit() })) return Heard("", lang, "")
+        val doubt = when { odd || sure < POOR -> UNCLEAR; sure < FAIR || unsure.any { u -> matters.containsMatchIn(u) } -> UNSURE + unsure.filter { it in text }.distinct().take(6).joinToString(" "); else -> "" }
+        return Heard(text, lang, doubt)
+    }
+    private val sounds = Regex("[啊嗯呃哦哈呵呜嘿哎唉哇噢喔砰]+|(?:oh|uh|um|ah|hmm|ha|haha)+", RegexOption.IGNORE_CASE)
+    private val matters = Regex("[0-9零二两三四五六七八九十百千万半不没别无未]|^一$|\\b(?:not|no|never)\\b", RegexOption.IGNORE_CASE)
+    const val POOR = .8; const val FAIR = .92
+    const val UNCLEAR = "unclear"; const val UNSURE = "unsure:"
+
+    fun time(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
+
+    /** What to show under a line, or null. */
+    fun warning(b: Bit): String? = when {
+        b.text.isEmpty() -> null
+        b.doubt == UNCLEAR -> "Too unclear to trust. Touch to listen."
+        b.en.isNotEmpty() && b.chinese && !TextLogic.sameFigures(b.text, b.en) -> "Check the numbers. Listen again."
+        b.en.isNotEmpty() && b.chinese && !TextLogic.sameNot(b.text, b.en) -> "A “not” may be lost or added. Listen again."
+        b.doubt.startsWith(UNSURE) -> b.doubt.removePrefix(UNSURE).trim().let { if (it.isEmpty()) "Not quite sure what was said." else "Not quite sure of: $it" }
+        else -> null
+    }
+
+    /** The whole recording as text, for copying and for the AI. */
+    fun script(bits: List<Bit>, english: Boolean = true) = bits.filter { it.text.isNotEmpty() }.joinToString("\n") { if (it.doubt == UNCLEAR) "[${time(it.a)}] (unclear)" else "[${time(it.a)}] ${it.text}" + if (english && it.en.isNotEmpty()) " = ${it.en}" else "" }
+}
+
+/** Turns recordings into text and English, one sentence at a time, whenever that is possible. Everything still to do is on disk, so nothing is lost when the connection goes. */
+class Scribe(private val ctx: Context) {
+    private val tapes get() = Lens.tapes
+    private val desk = Executors.newSingleThreadScheduledExecutor()
+    private val lines = Executors.newFixedThreadPool(ATONCE)
+    private val words = Executors.newSingleThreadExecutor()
+    private var wait = 0L
+    private var next: java.util.concurrent.Future<*>? = null
+    /** Why nothing is happening, for the page. */
+    @Volatile var trouble = ""; private set
+    val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+    private fun tell() = Lens.main.post { watchers.forEach { it() } }
+
+    /** There may be something to do. */
+    fun kick() { desk.execute { next?.cancel(false); wait = 0; listen() }; words.execute(::translate) }
+
+    private fun listen() {
+        while (true) {
+            val todo = tapes.waiting(ATONCE)
+            if (todo.isEmpty()) { trouble = ""; tell(); return }
+            if (!Lens.home.works) Lens.home.look()
+            if (!Lens.home.works) { trouble = why(); tell(); if (!alone(todo.first())) return if (Lens.home.state == Home.State.NONE || Lens.home.state == Home.State.OLD || Lens.home.refused) Unit else again() else continue } // not set up: waiting does not help
+            val done = todo.mapIndexed { i, b -> lines.submit<HomeError?> { hear(b, if (i == 0) tapes.before(b, 1).firstOrNull()?.text.orEmpty() else "") } }.map { runCatching { it.get(100, TimeUnit.SECONDS) }.getOrElse { HomeError("The home PC took too long.", true) } }
+            tell(); words.execute(::translate)
+            val bad = done.firstOrNull { it != null }
+            if (bad != null) { trouble = bad.message.orEmpty(); tell(); return again() }
+            trouble = ""; wait = 0
+        }
+    }
+
+    private fun again() { wait = (wait * 2).coerceIn(5_000, 120_000); if (TapeService.now != null) wait = minOf(wait, 15_000); next = desk.schedule(::listen, wait, TimeUnit.MILLISECONDS) }
+    private fun why() = when (Lens.home.state) {
+        Home.State.NONE -> "Set up your home PC on the settings page to turn speech into text. The sound is saved."
+        Home.State.OLD -> "The speech model is not set up on your home PC. The sound is saved."
+        Home.State.FAILED -> Lens.home.why + " The sound is saved."
+        else -> "Your home PC cannot be reached. The sound is saved, and this goes on when it can."
+    }
+
+    private fun hear(b: Bit, before: String): HomeError? { return try {
+        val t = tapes.tape(b.tape); if (t?.want != true) return null // switched off, or deleted, a moment ago
+        // While it is being recorded, the encoder is a moment behind. Without this the last word could be missing.
+        val index = tapes.index(b.tape); if (t.open) for (n in 0 until 30) { if (index.refresh().ms >= b.b + 200) break; Thread.sleep(50) }
+        val sound = try { index.slice(b.a, b.b) } catch (e: IOException) { ByteArray(0) } // a file that cannot be read must not hold up the rest
+        if (tapes.tape(b.tape)?.want != true) return null // or while waiting for the last word
+        val h = if (sound.isEmpty()) Heard("", "", "") else Lens.home.hear(sound, before)
+        tapes.heard(b.id, h.text, h.lang, Bit.HOME, h.doubt); null
+    } catch (e: HomeError) {
+        if (e.again) e else if (Lens.home.works) { tapes.heard(b.id, "", "", Bit.HOME, ""); null } else e // sound nobody can read must not hold up the rest
+    } }
+
+    /** Without the home PC, the phone's own speech recogniser tries. Its text is marked, and can be made better later. */
+    private fun alone(b: Bit): Boolean = false
+
+    private fun translate() {
+        // The phone's own translation first: it is there at once.
+        while (true) {
+            val b = tapes.untranslated(1, ai = false).firstOrNull() ?: break
+            val en = if (!b.chinese) b.text else runCatching { Lens.interpret(b.text, false).first }.getOrDefault("")
+            tapes.translated(b, en.ifEmpty { "…" }, if (b.chinese) 0 else 1)
+            tell()
+        }
+        // Then the AI, in blocks: it knows what was said before, and a block costs less than its lines one by one.
+        // Asking for a recording in English is asking for this, so it does not follow the switch for talking.
+        while (Lens.llm.ready) {
+            val all = tapes.untranslated(BLOCK, ai = true); val first = all.firstOrNull() ?: break
+            val some = all.filter { it.tape == first.tape }
+            val r = runCatching { Lens.llm.tape(some.map { it.text }, tapes.before(first, 3).map { it.text }) }.getOrNull() ?: break
+            some.forEachIndexed { i, b -> tapes.translated(b, r.first[i] ?: b.en, 1) } // a line the AI left out keeps the phone's version, and is not paid for again
+            val name = tapes.tape(first.tape)?.name ?: "Recording"
+            Lens.trip.note("Recording", name, some.joinToString("\n") { b -> "${b.text} = ${r.first[some.indexOf(b)] ?: b.en}" }, join = true)
+            tell()
+        }
+    }
+
+    private companion object { const val ATONCE = 4; const val BLOCK = 12 }
+}
