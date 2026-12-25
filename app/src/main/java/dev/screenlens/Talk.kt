@@ -48,7 +48,7 @@ class TalkActivity : Activity() {
         super.onCreate(s)
         with(ui) {
             val head = column().apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }
-            val book = icon(R.drawable.ic_list, "Phrases") { startActivity(Intent(this@TalkActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) }
+            val book = icon(R.drawable.ic_people, "Phrases") { startActivity(Intent(this@TalkActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) }
             auto = icon(R.drawable.ic_turns, "Take turns") { turns = !turns; paint(); status.text = if (turns) "Taking turns: after each translation, the other person's turn starts by itself." else "Taking turns is off." }
             smart = icon(R.drawable.ic_spark, "Use AI") {
                 Lens.store.talkAi = !Lens.store.talkAi; paint()
@@ -62,12 +62,12 @@ class TalkActivity : Activity() {
             }).apply { visibility = View.GONE }
             if (Lens.store.talkAi) head.put(brain(), 4)
             rows = column().apply { setPadding(dp(16), dp(8), dp(16), dp(16)) }
-            for ((res, color, words) in listOf(Triple(R.drawable.ic_mic, Ui.ACCENT, "Press I speak and talk in English. The phone says it in Chinese."),
-                Triple(R.drawable.ic_talk, Ui.CORAL, "Hold it out and press 请说中文. You see and hear their answer in English."),
-                Triple(R.drawable.ic_edit, Ui.SKY, "Noise and accents make mistakes, so read what it heard. Tap a line to correct it.")))
+            for ((res, words) in listOf(Pair(R.drawable.ic_mic, "Press I speak and talk in English. The phone says it in Chinese."),
+                Pair(R.drawable.ic_talk, "Hold it out and press 请说中文. You see and hear their answer in English."),
+                Pair(R.drawable.ic_edit, "Noise and accents make mistakes, so read what it heard. Tap a line to correct it.")))
                 rows.put(row(), 20).apply {
                     gravity = Gravity.TOP
-                    addView(badge(res, color, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+                    addView(badge(res, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
                     addView(text(words, 16f, Ui.MUTED), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
                 }
             scroll = ScrollView(context()).apply { addView(rows) }
@@ -276,7 +276,7 @@ class PhrasesActivity : Activity() {
         with(ui) {
             val page = column().apply { setPadding(dp(16), dp(4), dp(16), dp(32)) }
             page.put(card()).apply {
-                put(row()).apply { addView(badge(R.drawable.ic_phrases, Ui.CORAL, 44), LinearLayout.LayoutParams(dp(44), dp(44))); addView(text("Emergency numbers", 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) }) }
+                put(row()).apply { addView(badge(R.drawable.ic_phrases, 44, Ui.CORAL), LinearLayout.LayoutParams(dp(44), dp(44))); addView(text("Emergency numbers", 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) }) }
                 fun call(n: String, what: String) = button("$n\n$what", Color.rgb(176, 42, 34)) { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$n"))) }.apply {
                     textSize = 16f * Lens.store.textScale; minHeight = dp(76); setPadding(dp(4), dp(8), dp(4), dp(8)); contentDescription = "$what, $n"
                     text = android.text.SpannableString(text).apply { setSpan(android.text.style.RelativeSizeSpan(1.5f), 0, 3, 0); setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, 3, 0) }
@@ -289,7 +289,7 @@ class PhrasesActivity : Activity() {
                 put(text("The numbers open the dialler; you press call. A data-only SIM may not be able to call. Say or show the exact address: they may not see where you are. Operators may only speak Chinese, so ask someone nearby to talk if you can.", 14f, Ui.MUTED), 10)
             }
             page.put(card(), 16).apply {
-                put(row()).apply { addView(badge(R.drawable.ic_hotel, Ui.GOOD, 44), LinearLayout.LayoutParams(dp(44), dp(44))); addView(text("My hotel", 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) }) }
+                put(row()).apply { addView(badge(R.drawable.ic_hotel, 44), LinearLayout.LayoutParams(dp(44), dp(44))); addView(text("My hotel", 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) }) }
                 val box = put(style(EditText(this@PhrasesActivity)).apply {
                     hint = "Paste the hotel name and address in Chinese"; isSingleLine = false; maxLines = 4; setText(Lens.store.stay)
                     contentDescription = "Hotel name and address in Chinese"

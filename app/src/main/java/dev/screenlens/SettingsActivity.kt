@@ -254,7 +254,7 @@ class SettingsActivity : Activity() {
 
     private fun <T : CompoundButton> choice(b: T, s: String) = b.apply {
         text = s; textSize = 15f; setTextColor(Ui.INK); minHeight = ui.dp(48); minimumHeight = ui.dp(48)
-        buttonTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Ui.GOOD, Ui.MUTED))
+        buttonTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Ui.ACCENT, Ui.MUTED))
         setPadding(ui.dp(8), 0, 0, 0)
     }
 

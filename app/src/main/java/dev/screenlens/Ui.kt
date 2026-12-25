@@ -129,8 +129,8 @@ class Ui(private val ctx: Context) {
         setPadding(dp(16), dp(16), dp(16), dp(16)); isClickable = true; isFocusable = true; setOnClickListener { click() }
     }
 
-    /** A picture on a soft round of its own colour. */
-    fun badge(res: Int, color: Int, size: Int) = android.widget.ImageView(ctx).apply {
+    /** A picture on a soft round. Always the same colour, except where colour means something: emergency. */
+    fun badge(res: Int, size: Int, color: Int = ACCENT) = android.widget.ImageView(ctx).apply {
         setImageDrawable(ctx.getDrawable(res)!!.mutate()); imageTintList = ColorStateList.valueOf(color)
         val edge = dp(size / 4); setPadding(edge, edge, edge, edge); background = box(Color.argb(40, Color.red(color), Color.green(color), Color.blue(color)), size / 2)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -182,8 +182,6 @@ class Ui(private val ctx: Context) {
         val GOOD = Color.rgb(150, 238, 208)
         val WARN = Color.rgb(255, 184, 170)
         val CORAL = Color.rgb(255, 107, 87)
-        val SKY = Color.rgb(140, 196, 255)
-        val LILAC = Color.rgb(204, 176, 255)
         val DARK = Color.rgb(27, 31, 42)
 
         fun size(bytes: Long) = if (bytes < 1_000_000) "%.0f KB".format(bytes / 1e3) else if (bytes < 1_000_000_000) "%.1f MB".format(bytes / 1e6) else "%.1f GB".format(bytes / 1e9)

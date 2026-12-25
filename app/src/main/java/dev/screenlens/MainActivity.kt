@@ -42,17 +42,17 @@ class MainActivity : Activity() {
         page.put(tile(Ui.ACCENT) { go(TalkActivity::class.java) }, 16).apply {
             gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(124)
             put(row()).apply {
-                addView(badge(R.drawable.ic_talk, Ui.DARK, 56), LinearLayout.LayoutParams(dp(56), dp(56)))
+                addView(badge(R.drawable.ic_talk, 56, Ui.DARK), LinearLayout.LayoutParams(dp(56), dp(56)))
                 addView(column().apply { put(text("Talk", 24f, Ui.DARK, true)); put(text("You speak English, they hear Chinese, and back again", 15f, Ui.DARK), 2) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(16) })
             }
         }
         fun two(a: View, b: View) = page.put(ui.two(a, b), 12)
-        two(square(R.drawable.ic_camera, Ui.GOOD, "Camera", "Menus and signs") { go(CameraActivity::class.java) },
-            square(R.drawable.ic_mic, Ui.CORAL, "Record", "Guides, announcements") { go(RecordActivity::class.java) }.also { record = it.getChildAt(2) as TextView })
-        two(square(R.drawable.ic_text, Ui.SKY, "Text", "Type, paste, screenshots") { go(PasteActivity::class.java) },
-            square(R.drawable.ic_trip, Ui.LILAC, "My trip", "Ask about what you saw") { go(TripActivity::class.java) })
-        two(square(R.drawable.ic_list, Ui.ACCENT, "Phrases", "Ready to show and say") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) },
-            square(R.drawable.ic_hotel, Ui.GOOD, "My hotel", "Show it to a driver") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "hotel")) })
+        two(square(R.drawable.ic_camera, "Camera", "Menus and signs") { go(CameraActivity::class.java) },
+            square(R.drawable.ic_mic, "Record", "Guides, announcements") { go(RecordActivity::class.java) }.also { record = it.getChildAt(2) as TextView })
+        two(square(R.drawable.ic_text, "Text", "Type, paste, screenshots") { go(PasteActivity::class.java) },
+            square(R.drawable.ic_trip, "My trip", "Ask about what you saw") { go(TripActivity::class.java) })
+        two(square(R.drawable.ic_people, "Phrases", "Ready to show and say") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) },
+            square(R.drawable.ic_hotel, "My hotel", "Show it to a driver") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "hotel")) })
         page.put(tile { go(SettingsActivity::class.java) }, 12).apply {
             bubble = put(text("", 17f, bold = true)); bubbleHow = put(text("", 15f, Ui.MUTED), 4)
         }
@@ -62,9 +62,9 @@ class MainActivity : Activity() {
     private fun context() = this
     private fun go(c: Class<*>) = startActivity(Intent(this, c))
 
-    private fun square(res: Int, color: Int, name: String, what: String, click: () -> Unit) = with(ui) {
+    private fun square(res: Int, name: String, what: String, click: () -> Unit) = with(ui) {
         tile(click = click).apply {
-            addView(badge(res, color, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(badge(res, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
             put(text(name, 18f, bold = true), 14); put(text(what, 14f, Ui.MUTED), 2)
         }
     }

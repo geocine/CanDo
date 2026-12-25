@@ -144,7 +144,7 @@ class RecordActivity : androidx.activity.ComponentActivity() {
                 background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.LINE), background, null)
                 val (s, c) = when { t.open -> "Opening…" to Ui.ACCENT; t.want && waiting > 0 -> "$waiting parts still to do" to Ui.ACCENT; heard > 0 -> "In English" to Ui.GOOD; waiting > 0 -> "Sound only" to Ui.MUTED; else -> "No speech found" to Ui.MUTED }
                 put(row()).apply {
-                    addView(badge(R.drawable.ic_mic, Ui.CORAL, 48), LinearLayout.LayoutParams(dp(48), dp(48)))
+                    addView(badge(R.drawable.ic_mic, 48), LinearLayout.LayoutParams(dp(48), dp(48)))
                     addView(column().apply {
                         put(text(t.name, 17f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
                         put(text("${date(t.at)} · ${TapeLogic.time(t.ms)}", 14f, Ui.MUTED), 2); put(text(s, 14f, c), 2)

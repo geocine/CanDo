@@ -240,7 +240,7 @@ class OrderActivity : Activity() {
                 put(text("Add to the card", 18f, bold = true))
                 for ((en, zh) in WISHES) put(CheckBox(context), 4).apply {
                     text = "$en  $zh"; textSize = 16f; setTextColor(Ui.INK); minHeight = dp(48)
-                    buttonTintList = android.content.res.ColorStateList.valueOf(Ui.GOOD)
+                    buttonTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
                     isChecked = zh in Lens.store.wishes
                     setOnCheckedChangeListener { _, on -> Lens.store.wishes = if (on) Lens.store.wishes + zh else Lens.store.wishes - zh; show() }
                 }
