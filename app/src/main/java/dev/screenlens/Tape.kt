@@ -235,8 +235,8 @@ class Tapes(private val ctx: Context) {
     /** Next to turn into text: the recording being made first, then the newest. */
     fun waiting(most: Int) = read("WHERE state=${Bit.WAITING} AND tape IN (SELECT id FROM tape WHERE want=1) ORDER BY tape DESC, a LIMIT $most")
     fun count(tape: Long, state: Int) = db.readableDatabase.rawQuery("SELECT COUNT(*) FROM bit WHERE tape=$tape AND state=$state", null).use { it.moveToFirst(); it.getInt(0) }
-    /** In words, but not translated yet: at all, or not by the AI, which comes second. */
-    fun untranslated(most: Int, ai: Boolean) = read("WHERE state=${Bit.HEARD} AND tape IN (SELECT id FROM tape WHERE want=1) AND " + (if (ai) "ai=0 AND en<>''" else "en=''") + " AND doubt<>'${TapeLogic.UNCLEAR}'" + " ORDER BY tape DESC, a LIMIT $most")
+    /** In words, but not translated yet: at all, or not by the AI, which comes second, or [first] when it is the only one. */
+    fun untranslated(most: Int, ai: Boolean, first: Boolean = false) = read("WHERE state=${Bit.HEARD} AND tape IN (SELECT id FROM tape WHERE want=1) AND " + (if (first) "ai=0" else if (ai) "ai=0 AND en<>''" else "en=''") + " AND doubt<>'${TapeLogic.UNCLEAR}'" + " ORDER BY tape DESC, a LIMIT $most")
     fun before(b: Bit, most: Int) = read("WHERE tape=${b.tape} AND a<${b.a} AND state=${Bit.HEARD} ORDER BY a DESC LIMIT $most").reversed()
     private fun read(where: String) = db.readableDatabase.rawQuery("SELECT id,tape,a,b,state,text,en,lang,heardby,ai,doubt FROM bit $where", null).use { c ->
         buildList { while (c.moveToNext()) add(Bit(c.getLong(0), c.getLong(1), c.getLong(2), c.getLong(3), c.getInt(4), c.getString(5), c.getString(6), c.getString(7), c.getInt(8), c.getInt(9) != 0, c.getString(10))) }

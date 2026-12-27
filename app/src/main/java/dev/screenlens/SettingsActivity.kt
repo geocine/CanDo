@@ -39,6 +39,7 @@ class SettingsActivity : Activity() {
     private val stateChanged = { if (!isDestroyed) paintBrain() }
     private lateinit var remove: Button
     private lateinit var only: CheckBox
+    private lateinit var gem: CheckBox
     private val watch = Runnable { showBrain() }
     private lateinit var turnOn: Button
     private lateinit var turnOff: Button
@@ -105,11 +106,24 @@ class SettingsActivity : Activity() {
                     tryIt.isEnabled = false
                     Lens.net.execute { val r = runCatching { Lens.brain.test() }; runOnUiThread { tryIt.isEnabled = true; if (!isDestroyed) status(brain, r.isSuccess, r.getOrElse { it.message ?: "It did not work." }) } }
                 })
-                only = put(choice(CheckBox(context), "Use only this AI. Nothing is sent to an AI online").apply { isChecked = st.phoneOnly; setOnCheckedChangeListener { _, on -> st.phoneOnly = on; Task.clear() } }, 8)
+                only = put(choice(CheckBox(context), "Use only this AI. Nothing is sent to an AI online").apply { isChecked = st.phoneOnly; setOnCheckedChangeListener { _, on -> st.phoneOnly = on; if (on) gem.isChecked = false; Task.clear() } }, 8)
                 remove = put(button("Delete it and free 2.5 GB") { Lens.brain.delete(); showBrain() }, 8)
             }
 
             part("Online")
+            page.put(card(), 12).apply {
+                put(text("Gemini only", 18f, bold = true))
+                put(text("Better English, about a second later. It needs your home PC, and the phone's own translation is left out.\n\nChats, mail and split screens are not sent until you press Better translation there.", 15f, Ui.MUTED), 6)
+                val said = text("")
+                gem = put(choice(CheckBox(context), "Translate with Gemini only").apply { isChecked = st.wantGemini; setOnCheckedChangeListener { b, on ->
+                    val ok = st.relayUrl.isNotEmpty() && st.relayToken.isNotEmpty()
+                    if (on && !ok) { b.isChecked = false; status(said, false, "First save your home PC address and token below."); said.visibility = View.VISIBLE; return@setOnCheckedChangeListener }
+                    st.wantGemini = on; said.visibility = View.GONE; if (on) only.isChecked = false
+                    LensService.instance?.forget(); Lens.scribe.kick()
+                } }, 8)
+                put(said.apply { visibility = View.GONE }, 4)
+            }
+
             page.put(card(), 12).apply {
                 put(text("AI answers", 18f, bold = true))
                 used = put(text("", 14f, Ui.MUTED), 8)

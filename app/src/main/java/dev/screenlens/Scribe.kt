@@ -124,7 +124,9 @@ class Scribe(private val ctx: Context) {
     private var wait = 0L
     private var next: java.util.concurrent.Future<*>? = null
     /** Why nothing is happening, for the page. */
-    @Volatile var trouble = ""; private set
+    val trouble get() = stuck.ifEmpty { silent }
+    @Volatile private var stuck = ""
+    @Volatile private var silent = "" // the AI that is to translate does not answer
     val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
     private fun tell() = Lens.main.post { watchers.forEach { it() } }
 
@@ -134,14 +136,14 @@ class Scribe(private val ctx: Context) {
     private fun listen() {
         while (true) {
             val todo = tapes.waiting(ATONCE)
-            if (todo.isEmpty()) { trouble = ""; tell(); return }
+            if (todo.isEmpty()) { stuck = ""; tell(); return }
             if (!Lens.home.works) Lens.home.look()
-            if (!Lens.home.works) { trouble = why(); tell(); if (!alone(todo.first())) return if (Lens.home.state == Home.State.NONE || Lens.home.state == Home.State.OLD || Lens.home.refused) Unit else again() else continue } // not set up: waiting does not help
+            if (!Lens.home.works) { stuck = why(); tell(); if (!alone(todo.first())) return if (Lens.home.state == Home.State.NONE || Lens.home.state == Home.State.OLD || Lens.home.refused) Unit else again() else continue } // not set up: waiting does not help
             val done = todo.mapIndexed { i, b -> lines.submit<HomeError?> { hear(b, if (i == 0) tapes.before(b, 1).firstOrNull()?.text.orEmpty() else "") } }.map { runCatching { it.get(100, TimeUnit.SECONDS) }.getOrElse { HomeError("The home PC took too long.", true) } }
             tell(); quick.execute(::translate)
             val bad = done.firstOrNull { it != null }
-            if (bad != null) { trouble = bad.message.orEmpty(); tell(); return again() }
-            trouble = ""; wait = 0
+            if (bad != null) { stuck = bad.message.orEmpty(); tell(); return again() }
+            stuck = ""; wait = 0
         }
     }
 
@@ -170,7 +172,7 @@ class Scribe(private val ctx: Context) {
 
     private fun translate() {
         // The phone's own translation first: it is there at once.
-        while (true) {
+        while (!Lens.store.geminiOnly) {
             val b = tapes.untranslated(1, ai = false).firstOrNull() ?: break
             val en = if (!b.chinese) b.text else runCatching { Lens.interpret(b.text, false).first }.getOrDefault("")
             tapes.translated(b, en.ifEmpty { "…" }, if (b.chinese) 0 else 1)
@@ -182,16 +184,30 @@ class Scribe(private val ctx: Context) {
     private fun better() {
         // Then the AI, in blocks: it knows what was said before, and a block costs less than its lines one by one.
         // Asking for a recording in English is asking for this, so it does not follow the switch for talking.
-        while (Lens.llm.ready) {
-            val all = tapes.untranslated(BLOCK, ai = true); val first = all.firstOrNull() ?: break
+        while (true) {
+            val only = Lens.store.geminiOnly
+            if (!Lens.llm.ready) { if (only && tapes.untranslated(1, ai = true, first = true).isNotEmpty()) silent() else calm(); break }
+            val rows = tapes.untranslated(BLOCK, ai = true, first = only); val (all, foreign) = rows.partition { it.chinese || !only }
+            foreign.forEach { tapes.translated(it, it.text, 1) }; if (foreign.isNotEmpty()) tell()
+            val first = all.firstOrNull() ?: if (rows.isEmpty()) { calm(); break } else continue
             val some = all.filter { it.tape == first.tape }
-            val r = runCatching { Lens.llm.tape(some.map { it.text }, tapes.before(first, 3).map { it.text }) }.getOrNull() ?: break
-            some.forEachIndexed { i, b -> tapes.translated(b, r.first[i] ?: b.en, 1) } // a line the AI left out keeps the phone's version, and is not paid for again
+            val r = runCatching { Lens.llm.tape(some.map { it.text }, tapes.before(first, 3).map { it.text }) }.getOrNull() ?: run { if (only) silent(); null } ?: break
+            calm()
+            some.forEachIndexed { i, b -> tapes.translated(b, r.first[i] ?: b.en.ifEmpty { "…" }, 1) } // a line the AI left out keeps the phone's version, and is not paid for again
             val name = tapes.tape(first.tape)?.name ?: "Recording"
             Lens.trip.note("Recording", name, some.joinToString("\n") { b -> "${b.text} = ${r.first[some.indexOf(b)] ?: b.en}" }, join = true)
             tell()
         }
     }
+
+    /** With Gemini alone nothing else fills in, so say so and keep trying. */
+    private fun silent() {
+        silent = if (Lens.store.tokensToday >= Lens.store.dailyCap) "Today's token budget is used up, so there is no English yet." else "Gemini cannot be reached, so there is no English yet. The Chinese is saved, and this goes on when it can."
+        tell(); later?.cancel(false)
+        if (Lens.store.tokensToday < Lens.store.dailyCap) later = desk.schedule({ words.execute(::better) }, 20, TimeUnit.SECONDS)
+    }
+    private fun calm() { if (silent.isNotEmpty()) { silent = ""; tell() } }
+    private var later: java.util.concurrent.Future<*>? = null
 
     private companion object { const val ATONCE = 4; const val BLOCK = 12 }
 }

@@ -97,7 +97,7 @@ For the home PC, in `relay/.env` or as environment variables. Restart it after a
 | `RELAY_TOKEN` | Made on the first run |
 | `DAILY_TOKEN_CAP` | `300000` tokens a day |
 
-DeepSeek goes first because it used about 8% fewer tokens in our tests, with the same 12 of 12 correct answers. Gemini is the backup. You can swap them in the app.
+DeepSeek goes first because it used about 8% fewer tokens in our tests, with the same 12 of 12 correct answers. Gemini is the backup. You can swap them in the app, or choose **Gemini only**, which also leaves out the phone's own translation.
 
 </details>
 

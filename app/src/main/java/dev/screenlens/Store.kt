@@ -36,6 +36,10 @@ class Store(ctx: Context) {
     var autoImprove: Boolean get() = prefs.getBoolean("auto", false); set(v) = prefs.edit().putBoolean("auto", v).apply()
     /** Nothing goes to an AI on the internet; the one on this phone answers. */
     var phoneOnly: Boolean get() = prefs.getBoolean("phone", false); set(v) = prefs.edit().putBoolean("phone", v).apply()
+    /** What the reader chose: no translation by this phone and none by DeepSeek. Ask [geminiOnly] whether that is so now. */
+    var wantGemini: Boolean get() = prefs.getBoolean("gemOnly", false); set(v) = prefs.edit().putBoolean("gemOnly", v).apply()
+    /** Gemini is reached through the home PC only. */
+    val geminiOnly get() = wantGemini && !phoneOnly && relayUrl.isNotEmpty() && relayToken.isNotEmpty()
     var dailyCap: Int get() = prefs.getInt("cap", 200_000); set(v) = prefs.edit().putInt("cap", v).apply()
 
     /** Multiplies every text size in the app and the labels. */

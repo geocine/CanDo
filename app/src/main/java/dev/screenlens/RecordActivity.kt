@@ -271,7 +271,7 @@ class RecordActivity : androidx.activity.ComponentActivity() {
         fun light(on: Boolean) { view.background = ui.box(Ui.PANEL, 20, if (on) Ui.ACCENT else Ui.LINE) }
         fun show(b: Bit) {
             bit = b; val waits = b.state == Bit.WAITING; val lost = b.doubt == TapeLogic.UNCLEAR && !waits // a guess in good English would be believed
-            time.text = TapeLogic.time(b.a) + when { waits -> " · waiting"; !b.chinese -> ""; b.by == Bit.PHONE -> " · heard by this phone"; b.ai || lost -> ""; else -> " · quick translation" }
+            time.text = TapeLogic.time(b.a) + when { waits -> " · waiting"; !b.chinese -> ""; b.by == Bit.PHONE -> " · heard by this phone"; b.ai || lost -> ""; b.en.isEmpty() -> " · translating"; else -> " · quick translation" }
             en.text = b.en.ifEmpty { "…" }; en.visibility = if (waits || lost) View.GONE else View.VISIBLE
             zh.text = if (lost) "Perhaps: ${b.text}" else b.text; zh.visibility = if (b.text.isEmpty() || !b.chinese && !lost) View.GONE else View.VISIBLE
             doubt.text = TapeLogic.warning(b)?.let { "⚠  $it" }.orEmpty(); doubt.visibility = if (doubt.text.isEmpty()) View.GONE else View.VISIBLE

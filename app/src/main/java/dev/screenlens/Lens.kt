@@ -211,13 +211,16 @@ object Lens {
 
     private val simplify by lazy { Transliterator.getInstance("Traditional-Simplified") } // OCR sometimes reads 规 as 規
 
-    private fun lookup(text: String): Pair<String, Source>? {
+    /** Gemini alone translates what is seen in [app], as the reader chose. Chats and mail are still never sent unasked, nor is the other half of a split screen. */
+    fun geminiOnly(app: String, alone: Boolean) = store.geminiOnly && alone && !isPrivate(app)
+
+    private fun lookup(text: String, cloud: Boolean = false): Pair<String, Source>? {
         val raw = synchronized(simplify) { simplify.transliterate(text) }
         fixed(raw)?.let { return it to Source.AI }
         glossary[raw]?.let { return it to Source.GLOSSARY }
         TextLogic.rule(raw)?.let { return it to Source.GLOSSARY }
         kept(raw)?.let { return it to Source.CACHE }
-        TextLogic.compound(raw, glossary)?.let { return it to Source.GLOSSARY }
+        if (!cloud) TextLogic.compound(raw, glossary)?.let { return it to Source.GLOSSARY } // put together from words, so it can sound odd
         val t = TextLogic.template(raw)
         if (t.numbers.isEmpty()) return null
         glossary[t.key]?.let { return TextLogic.fill(it, t.numbers) to Source.GLOSSARY }
@@ -267,22 +270,23 @@ object Lens {
     /** Everything kept from translating, on the phone's storage and in memory. */
     fun clearSaved() {
         store.clearCache(); llm.forget()
-        synchronized(memory) { memory.clear() }; synchronized(fixes) { fixes.clear() }
+        synchronized(memory) { memory.clear() }; synchronized(fixes) { fixes.clear() }; synchronized(online) { online.clear() }
+        synchronized(tried) { tried.clear() }; synchronized(useless) { useless.clear() }
         LensService.instance?.forget()
     }
 
-    /** Free tiers only; [instant] skips the slower offline translator. Blocking; call on [work]. */
-    fun translateLocal(lines: List<Line>, instant: Boolean = false, keep: Boolean = false, progress: () -> Unit = {}, wanted: () -> Boolean = { true }) {
-        val ready = !instant && isModelReady()
+    /** Free tiers only; [instant] skips the slower offline translator, and [cloud] leaves out all it ever made. Blocking; call on [work]. */
+    fun translateLocal(lines: List<Line>, instant: Boolean = false, keep: Boolean = false, cloud: Boolean = false, progress: () -> Unit = {}, wanted: () -> Boolean = { true }) {
+        val ready = !instant && !cloud && isModelReady()
         var last = System.nanoTime()
         for (l in lines) {
             if (l.source != Source.NONE) continue
             if (!wanted()) return // the screen has moved on
             if (!TextLogic.hasHan(l.text)) continue
-            val whole = lookup(l.text)
+            val whole = lookup(l.text, cloud) ?: if (cloud) answered(l.text) else null
             if (whole != null) { l.english = whole.first; l.source = whole.second; continue }
             val parts = TextLogic.segments(l.text).map { p ->
-                piece(p, ready, keep)
+                piece(p, ready, keep, cloud)
             }
             if (parts.any { it == null }) continue // leave the Chinese rather than show half a line
             l.english = parts.joinToString("  ") { it!!.first }
@@ -291,14 +295,15 @@ object Lens {
         }
     }
 
-    private fun piece(p: String, ready: Boolean, keep: Boolean): Pair<String, Source>? {
+    private fun piece(p: String, ready: Boolean, keep: Boolean, cloud: Boolean): Pair<String, Source>? {
         if (!TextLogic.hasHan(p)) return p to Source.GLOSSARY
-        lookup(p)?.let { return it }
+        lookup(p, cloud)?.let { return it }
         // 麻婆豆腐（微辣）: look up the name and the note separately.
         Regex("""^(.+?)[（(](.+)[）)]$""").find(p)?.let { m ->
-            val a = lookup(m.groupValues[1]); val b = lookup(m.groupValues[2])
+            val a = lookup(m.groupValues[1], cloud); val b = lookup(m.groupValues[2], cloud)
             if (a != null && b != null) return "${a.first} (${b.first})" to Source.GLOSSARY
         }
+        if (cloud) return answered(p)
         remembered(p)?.takeIf { !TextLogic.hasHan(it) }?.let { return it to Source.DEVICE }
         if (!ready) return null
         val whole = onDevice(p, keep)
@@ -312,6 +317,13 @@ object Lens {
     }
 
     private val pinyin by lazy { Transliterator.getInstance("Han-Latin; Latin-ASCII; Title") } // names, mostly
+
+    /** What the AI on the internet said about text that may not be written down. Kept apart from [memory], where the phone's own work is. */
+    private val online = object : LinkedHashMap<String, String>(256, .75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>) = size > 2000 }
+    private fun answered(zh: String): Pair<String, Source>? {
+        val t = TextLogic.template(zh)
+        return synchronized(online) { online[zh] ?: online[t.key]?.let { TextLogic.fill(it, t.numbers) } }?.takeIf { it.startsWith(DOUBT) || TextLogic.numbersKept(zh, it) }?.let { it to Source.AI }
+    }
 
     /** Made on this phone before, perhaps with other numbers: a clock or a price need not be translated at every tick. */
     private fun remembered(zh: String): String? {
@@ -366,8 +378,26 @@ object Lens {
     /** What our Chinese says when read back, so the traveller can catch a mistake. */
     fun readBack(zh: String): String? = runCatching { TextLogic.tidy(run(translator, zh)) }.getOrNull()
 
+    /** Everything [translateLocal] left in Chinese, by the AI on the internet. What gets no usable answer stays Chinese and is not sent again unasked. Blocking; call on [net]. */
+    fun translateOnline(lines: List<Line>, app: String, keep: Boolean = true, wanted: () -> Boolean = { true }): Reply? {
+        var all: Reply? = null
+        while (wanted()) {
+            translateLocal(lines, cloud = true) // may have been answered since
+            val left = lines.filter { l -> TextLogic.hasHan(l.text) && l.source == Source.NONE && synchronized(useless) { l.text !in useless } }
+            val some = left.map { it.text }.distinct().take(80).toSet(); if (some.isEmpty()) break
+            val part = left.filter { it.text in some }
+            val r = improve(part, app, keep, mark = true) ?: break
+            synchronized(useless) { if (useless.size > 5000) useless.clear(); part.filter { it.source == Source.NONE }.forEach { useless += it.text } }
+            all = r.copy(tokens = r.tokens + (all?.tokens ?: 0))
+        }
+        return all
+    }
+    private val useless = HashSet<String>()
+    /** Before a translation whose numbers or "not" may differ from the Chinese. */
+    const val DOUBT = "⚠ "
+
     /** Sends only the lines the free tiers could not settle, once each. Blocking; call on [net]. */
-    fun improve(lines: List<Line>, app: String, keep: Boolean = true, picked: Boolean = false, auto: Boolean = false): Reply? {
+    fun improve(lines: List<Line>, app: String, keep: Boolean = true, picked: Boolean = false, auto: Boolean = false, mark: Boolean = false): Reply? {
         // Lines the reader picked are asked again whatever they say now, and the answer replaces what was saved.
         val todo = lines.filter { TextLogic.hasHan(it.text) && (picked || it.source == Source.DEVICE || it.source == Source.NONE) }
         // Unasked, each text is sent once at most, even if the answer could not be used.
@@ -380,12 +410,16 @@ object Lens {
         for ((i, en) in map) {
             val zh = texts[i]
             if (picked) { todo.filter { it.text == zh }.forEach { correct(it, en, app, keep) }; continue }
-            if (!TextLogic.numbersKept(zh, en) || TextLogic.inventsNumbers(zh, en) || TextLogic.hasHan(en) || !TextLogic.sameNot(zh, en)) continue
+            if (!TextLogic.numbersKept(zh, en) || TextLogic.inventsNumbers(zh, en) || TextLogic.hasHan(en) || !TextLogic.sameNot(zh, en)) {
+                // Nothing else will translate it, so it is shown with a sign that says: check this. It is never written down.
+                if (mark && !TextLogic.hasHan(en)) { val e = DOUBT + en; synchronized(online) { online[zh] = e }; todo.filter { it.text == zh }.forEach { it.english = e; it.source = Source.AI }; LensService.instance?.renamed(zh, e) }
+                continue
+            }
             todo.filter { it.text == zh }.forEach { it.english = en; it.source = Source.AI }
             LensService.instance?.renamed(zh, en)
-            if (!keep || !mayKeep(app) || !TextLogic.mayPersist(zh)) { synchronized(memory) { memory[zh] = en }; continue }
             val t = TextLogic.template(zh)
             val reusable = TextLogic.templatize(t.numbers, zh, en)
+            if (!keep || !mayKeep(app) || !TextLogic.mayPersist(zh)) { synchronized(memory) { memory[zh] = en }; synchronized(online) { if (reusable != null) online[t.key] = reusable else online[zh] = en }; continue }
             if (reusable != null) store.cache(t.key, reusable, Store.AI) else store.cache(zh, en, Store.AI)
         }
         return reply

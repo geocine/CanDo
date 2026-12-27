@@ -46,6 +46,7 @@ class LensActivity : Activity() {
     private lateinit var goal: EditText
     private lateinit var showMe: Button
     private lateinit var improve: Button
+    private lateinit var phone: Button
     private lateinit var original: Button
     private val chipRow by lazy { HorizontalScrollView(this) }
     private lateinit var next: Button
@@ -99,6 +100,7 @@ class LensActivity : Activity() {
         }
         showMe = ui.button("Show me where", Ui.ACCENT) { pointAtTarget() }
         improve = ui.button("Better translation") { improveNow() }
+        phone = ui.button("Phone translation") { byPhone() }.apply { visibility = View.GONE }
         original = ui.button("Show original") {
             view.translated = !view.translated
             original.text = if (view.translated) "Show original" else "Show English"
@@ -122,7 +124,7 @@ class LensActivity : Activity() {
         )
         val fresh = ui.button("New task") { Task.clear(); goal.setText(""); note.text = "Goal and earlier steps cleared" }
         askButtons += ask + improve + write + writeAnywhere
-        val chips = LinearLayout(this).apply { (listOf(showMe, copy, map) + ask + improve + writeAnywhere + say + original + fresh).forEach { addView(it, LinearLayout.LayoutParams(if (it === copy || it === map) dp(56) else -2, dp(48)).apply { marginEnd = dp(8) }) } }
+        val chips = LinearLayout(this).apply { (listOf(showMe, phone, improve, copy, map) + ask + writeAnywhere + say + original + fresh).forEach { addView(it, LinearLayout.LayoutParams(if (it === copy || it === map) dp(56) else -2, dp(48)).apply { marginEnd = dp(8) }) } }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = ui.box(Ui.PANEL, 20, Ui.LINE)
@@ -206,7 +208,7 @@ class LensActivity : Activity() {
         Task.expire()
         goal.setText(Task.goal)
         lines = emptyList(); shot = null; lastQuestion = null
-        showMe.visibility = View.GONE
+        showMe.visibility = View.GONE; phone.visibility = View.GONE
         chipRow.scrollTo(0, 0)
         original.text = "Show original"
         note.text = ""; caution(null)
@@ -227,15 +229,19 @@ class LensActivity : Activity() {
             val read = runCatching { Lens.readAll(s) }
             val quick = read.getOrDefault(emptyList())
             ui(id) { lines = quick; view.lines = quick; if (quick.isNotEmpty()) write.isEnabled = true } // Reply needs no translation
-            Lens.translateLocal(quick, progress = { ui(id) { view.invalidate() } }) { id == run }
-            ui(id) { view.invalidate() }
+            val cloud = Lens.geminiOnly(s.app, s.alone); var failed: Throwable? = null; var sent: Reply? = null // set and read on [Lens.net]
+            Lens.translateLocal(quick, cloud = cloud, progress = { ui(id) { view.invalidate() } }) { id == run }
+            ui(id) { view.invalidate(); if (cloud) note.text = ASKING }
+            fun online(l: List<Line>) = failed?.let { Result.failure(it) } ?: runCatching { Lens.translateOnline(l, place(s), keep = !s.picked) { id == run }?.let { r -> sent = r.copy(tokens = r.tokens + (sent?.tokens ?: 0)) }; sent }.onFailure { failed = it }
+            // Gemini starts on what was read first, while the phone looks closer for small text.
+            if (cloud) Lens.net.execute { online(quick); ui(id) { view.invalidate() } }
             val found = if (read.isFailure || id != run) quick else Lens.readAgain(s, quick)
-            if (found !== quick) Lens.translateLocal(found) { id == run }
+            if (found !== quick) Lens.translateLocal(found, cloud = cloud) { id == run }
             val missing = found.count { TextLogic.hasHan(it.text) && it.english == null }
             ui(id) {
                 if (found !== quick) { lines = found; view.swap(found) }
                 view.invalidate(); enable(true)
-                if (read.isFailure || found.isEmpty() || (missing > 0 && !Lens.modelReady)) showPanel(true)
+                if (read.isFailure || found.isEmpty() || (missing > 0 && !cloud && !Lens.modelReady)) showPanel(true)
                 if (s.photo && TextLogic.dishes(found, s.tilt).count { it.price != null } >= 2) { list.foreground = null; list.text = "Menu"; list.contentDescription = "Menu" } else ui.picture(list, R.drawable.ic_list, "List")
                 if (!mic.listening) out.text = when { // not over what is being said
                     read.isFailure -> "Reading the text failed. You can still press Look at picture."
@@ -243,13 +249,38 @@ class LensActivity : Activity() {
                     s.photo -> "Tap any text to read it, or ask below."
                     else -> "Tap or circle something, or say what you want to do."
                 }
+                if (cloud) { note.text = ASKING; finish(id, s, found) { online(found) }; return@ui }
                 note.text = when {
                     missing > 0 && !Lens.modelReady -> "$missing items not translated: the offline model is not installed"
+                    Lens.store.geminiOnly -> "Chats, mail and split screens are translated on the phone. Press Better translation to send this one to Gemini."
                     else -> "Translated on the phone. Nothing sent."
                 }
                 Lens.trip.saw(place(s), found)
                 if (Lens.store.autoImprove && !Lens.isPrivate(s.app) && !s.picked && s.alone && Lens.llm.spare) improveNow(auto = true)
             }
+        }
+    }
+
+    /** The last step when Gemini alone translates. Without an answer the Chinese stays, and the reader is told and can choose the phone's version. */
+    private fun finish(id: Int, s: Shot, found: List<Line>, ask: () -> Result<Reply?>) = Lens.net.execute {
+        val r = ask()
+        ui(id) {
+            view.invalidate()
+            if (view.selected.isNotEmpty() && lastQuestion == null) onSelection()
+            val left = found.count { TextLogic.hasHan(it.text) && it.english == null }; val doubt = found.any { it.english?.startsWith(Lens.DOUBT) == true }
+            if (note.text == ASKING || r.isFailure) note.text = r.fold({ (if (it == null) "Saved translations. Nothing sent." else usage("text only", it)) + (if (left > 0) "\n$left left in Chinese: no usable answer." else "") + (if (doubt) "\n⚠ marks a number or a “not” that may be wrong." else "") },
+                { "Gemini did not answer, so $left items stay in Chinese.\n${it.message}" })
+            if (left > 0) { phone.visibility = View.VISIBLE; if (r.isFailure) showPanel(true) }
+            Lens.trip.saw(place(s), found)
+        }
+    }
+
+    /** The phone's own translation, only for this screen and only because the reader pressed for it. */
+    private fun byPhone() {
+        val id = run; val these = lines; phone.visibility = View.GONE
+        Lens.work.execute {
+            Lens.translateLocal(these) { id == run }
+            ui(id) { view.invalidate(); if (view.selected.isNotEmpty() && lastQuestion == null) onSelection(); note.text = if (Lens.modelReady) "The rest is translated on the phone. Nothing sent." else "The offline translation is not installed." }
         }
     }
 
@@ -389,6 +420,7 @@ class LensActivity : Activity() {
     companion object {
         var visible = false
         private val GLASS = Color.rgb(24, 26, 32)
+        private const val ASKING = "Asking Gemini…"
         private const val PAYS = "This may spend money or start a subscription. Check the amount first."
     }
 }

@@ -47,6 +47,7 @@ class Llm(private val store: Store, private val net: android.net.ConnectivityMan
 
     private fun routes(): List<Route> {
         if (store.phoneOnly) return emptyList()
+        if (store.geminiOnly) return listOf(Route("Gemini via home", store.relayUrl + "/chat", store.relayToken, "gemini"))
         val direct = store.deepseekKey.takeIf { it.isNotEmpty() && store.route != "home" }
             ?.let { Route("DeepSeek", DEEPSEEK, it, null) }
         val home = store.relayUrl.isNotEmpty() && store.relayToken.isNotEmpty() && store.route != "direct"
@@ -247,11 +248,11 @@ class Llm(private val store: Store, private val net: android.net.ConnectivityMan
         return passageNow(text, toChinese).also { if (!it.second.fromPhone) save(k, text, it.first, Store.AI) }
     }
 
-    private fun passageNow(text: String, toChinese: Boolean): Pair<String, Reply> = best(8_000, phone = {
+    private fun passageNow(text: String, toChinese: Boolean): Pair<String, Reply> = best(8_000, phone = if (store.geminiOnly) null else ({
         if (text.length > 1200) throw LlmError("That is too long for the AI on this phone. Use a part of it.", false)
         val parts = text.lines().map { if (it.none(Char::isLetter) || TextLogic.isChinese(it) == toChinese && (toChinese || !TextLogic.hasHan(it))) it to null else phoneTranslate(it, toChinese) }
         parts.joinToString("\n") { it.first } to (parts.firstNotNullOfOrNull { it.second } ?: Reply("", 0, Reply.PHONE))
-    }) {
+    })) {
         val (sent, kept) = TextLogic.hide(text)
         val r = send(TEXT_PROMPT, "INTO ${if (toChinese) "Simplified Chinese" else "English"}\n" + sent, 100 + sent.length * 2, json = false)
         val out = kept.foldIndexed(r.text.trim()) { i, s, v -> s.replace("[#${i + 1}]", v) }

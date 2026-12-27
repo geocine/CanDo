@@ -110,7 +110,7 @@ class PasteActivity : ComponentActivity() {
         }
     }
 
-    private fun translate() {
+    private fun translate(byPhone: Boolean = false) {
         val t = box.text.toString().trim()
         hideKeys()
         if (t.isEmpty()) { note.text = "Paste or type something first."; return }
@@ -118,6 +118,7 @@ class PasteActivity : ComponentActivity() {
         val id = ++run
         val toChinese = !TextLogic.isChinese(t)
         speaker.hush(); result.removeAllViews(); note.text = "Translating…"
+        if (Lens.store.geminiOnly && !byPhone) { card(t, "", null, toChinese, only = true); return }
         Lens.work.execute {
             val r = runCatching { Lens.passage(t, toChinese) { id == run } }
             val back = if (toChinese && t.length <= 200 && id == run) r.getOrNull()?.let { Lens.readBack(it) } else null
@@ -130,8 +131,8 @@ class PasteActivity : ComponentActivity() {
         }
     }
 
-    private fun card(from: String, first: String, back: String?, toChinese: Boolean) = with(ui) {
-        var now = first
+    private fun card(from: String, first: String, back: String?, toChinese: Boolean, only: Boolean = false) = with(ui) {
+        var now = first; var plain: Button? = null // offered when Gemini does not answer
         val id = run
         result.put(card()).apply {
             val words = put(text(first, 19f).apply { setTextIsSelectable(true) })
@@ -159,19 +160,19 @@ class PasteActivity : ComponentActivity() {
             if (Lens.llm.usable) {
                 lateinit var better: Button
                 better = button("Ask AI") {
-                    better.isEnabled = false; better.text = "Asking…"; note.text = if (Lens.llm.ready) "Sends this text. Phone and card numbers are hidden." else "Asking the AI on this phone. Nothing is sent."
+                    better.isEnabled = false; better.text = "Asking…"; note.text = if (Lens.llm.ready || only) "Sends this text. Phone and card numbers are hidden." else "Asking the AI on this phone. Nothing is sent."
                     Lens.net.execute {
                         val r = runCatching { Lens.llm.passage(from, toChinese) }
                         runOnUiThread {
                             if (isDestroyed || id != run) return@runOnUiThread
-                            r.fold({ (t, reply) -> now = t; words.text = t; show(); better.text = "From AI"; note.text = reply.note("text only"); if (reply.fromPhone && toChinese) check(t) },
-                                { better.text = "Ask AI"; better.isEnabled = true; note.text = if (now.isEmpty()) it.message else "The AI could not be reached, so this is the phone's own translation." })
+                            r.fold({ (t, reply) -> if (only) Lens.trip.note("Pasted text", from.lines().first(), "$from\n= $t"); now = t; words.text = t; show(); better.text = "From AI"; note.text = reply.note("text only"); if (reply.fromPhone && toChinese) check(t) },
+                                { better.text = "Ask AI"; better.isEnabled = true; if (only && now.isEmpty() && plain == null) plain = put(button("Phone translation") { translate(byPhone = true) }, 12); note.text = if (now.isEmpty()) it.message else "The AI could not be reached, so this is the phone's own translation." })
                         }
                     }
                 }
                 more += better
                 // The phone's own Chinese can sound translated. The AI's reads naturally, so it replaces it when Use AI is on.
-                if (toChinese && Lens.store.talkAi && (Lens.llm.ready || from.length <= 400)) better.performClick()
+                if (only || !Lens.store.geminiOnly && toChinese && Lens.store.talkAi && (Lens.llm.ready || from.length <= 400)) better.performClick()
             }
             row(*more.toTypedArray())
         }

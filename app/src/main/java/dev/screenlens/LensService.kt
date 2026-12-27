@@ -185,7 +185,7 @@ class LensService : AccessibilityService() {
     private fun setLive(on: Boolean) {
         if (live == on) return
         live = on
-        liveSince = SystemClock.uptimeMillis()
+        liveSince = SystemClock.uptimeMillis(); told = false
         generation++
         gap = GAP; lastShot = 0; firstChange = 0; again = false; sliding.clear(); looks = LOOKS; lastRows = null
         listen(on)
@@ -290,14 +290,17 @@ class LensService : AccessibilityService() {
         if (gen != generation) return
         val all = (known.lines + Frames.settle(up, fresh.filter { n -> known.lines.none { TextLogic.overlaps(it, n) } })).mapIndexed { i, l -> l.copy(id = i + 1) }
         val keep = app != null && Lens.mayKeep(app) && (Lens.store.trip || alone())
+        val cloud = app != null && Lens.geminiOnly(app, Build.VERSION.SDK_INT >= 34 || alone())
         // Known words appear at once; the rest fill in together.
-        Lens.translateLocal(all, instant = true) { gen == generation }
+        Lens.translateLocal(all, instant = true, cloud = cloud) { gen == generation }
         fun publish() { val now = all.map { it.copy() }; main.post { if (live && gen == generation && rev == revision) show(now, at) } }
         val missing = all.count { it.source == Source.NONE && TextLogic.hasHan(it.text) }
-        if (missing !in 1..4) publish() // a few are ready so soon that the Chinese would only flash through
-        if (missing > 0) { Lens.translateLocal(all, keep = keep, progress = ::publish) { gen == generation }; publish() }
+        if (cloud || missing !in 1..4) publish() // a few are ready so soon that the Chinese would only flash through
+        if (missing > 0 && !cloud) { Lens.translateLocal(all, keep = keep, progress = ::publish) { gen == generation }; publish() }
         if (rev != revision || gen != generation && all.any { it.english == null }) return
         frames.add(Frame(scan, all), again = frameOf == gen)
+        // A page that is only scrolled past is not sent.
+        if (cloud && missing > 0) main.postDelayed({ if (live && gen == generation) Lens.net.execute { online(all, app!!, keep, gen, rev) } }, 300)
         // Only what stayed long enough to be read is worth remembering. A ticking clock is nothing new.
         val first = frameOf != gen
         if (first) noted.clear()
@@ -306,14 +309,39 @@ class LensService : AccessibilityService() {
             if (!live || gen != generation) return@postDelayed
             noted += all.map { TripLogic.still(it.text) }
             Lens.trip.saw(app, all)
-            if (first && Lens.store.autoImprove && (Build.VERSION.SDK_INT >= 34 || alone()) && !Lens.isPrivate(app) && Lens.llm.spare) Lens.net.execute {
+            if (first && !cloud && Lens.store.autoImprove && (Build.VERSION.SDK_INT >= 34 || alone()) && !Lens.isPrivate(app) && Lens.llm.spare) Lens.net.execute {
                 if (gen != generation || runCatching { Lens.improve(all, app, auto = true) }.getOrNull() == null) return@execute
-                val now = all.map { it.copy() }
-                main.post { if (live && gen == generation) overlay?.takeIf { it.ring == null }?.let { o -> show(o.lines.map { l -> now.firstOrNull { it.text == l.text }?.let { l.copy(english = it.english, source = it.source) } ?: l }, Rect(o.dx, o.dy, 0, 0)) } }
+                better(all, gen)
             }
         }, 1500)
         frameOf = gen
     }
+
+    /** New words for labels that are up. */
+    private fun better(all: List<Line>, gen: Int) {
+        val now = all.map { it.copy() }
+        main.post { if (live && gen == generation) overlay?.takeIf { it.ring == null }?.let { o -> show(o.lines.map { l -> now.firstOrNull { it.text == l.text }?.let { l.copy(english = it.english, source = it.source) } ?: l }, Rect(o.dx, o.dy, 0, 0)) } }
+    }
+
+    /** Live labels when Gemini alone translates. Without an answer the Chinese stays, and the reader is told once. */
+    private fun online(all: List<Line>, app: String, keep: Boolean, gen: Int, rev: Int) {
+        fun wanted() = live && gen == generation && rev == revision
+        // A countdown is new text at every tick; a few of those are enough.
+        val some = all.filter { l -> val k = TripLogic.still(l.text).replace(figures, "0"); k == l.text || l.source != Source.NONE || (asks[k] ?: 0) < 5 }
+        some.filter { it.source == Source.NONE }.map { TripLogic.still(it.text).replace(figures, "0") }.toSet().forEach { asks[it] = (asks[it] ?: 0) + 1 }
+        val began = SystemClock.uptimeMillis()
+        val r = if (!wanted()) return else runCatching { if (Lens.llm.ready) Lens.translateOnline(some, app, keep, ::wanted) else throw LlmError("", false) }
+        if (r.isFailure) { main.post {
+            if (live && !told) { told = true; toast("Gemini cannot be reached, so new text stays in Chinese.") }
+            main.postDelayed({ if (wanted()) Lens.net.execute { online(all, app, keep, gen, rev) } }, 15_000) // the same screen may still be there when it is back
+        }; return }
+        told = false
+        better(all, gen)
+        if (wanted() && SystemClock.uptimeMillis() - began > 1000) Lens.trip.saw(app, all) // it was noted before the English came
+    }
+    private val figures = Regex("\\d+(?:[.,:：]\\d+)*")
+    private val asks = HashMap<String, Int>() // on [Lens.net] only
+    @Volatile private var told = false
 
     // ---- capture on demand ---------------------------------------------------------------------
 
