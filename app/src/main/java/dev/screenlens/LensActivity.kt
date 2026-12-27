@@ -333,7 +333,7 @@ class LensActivity : Activity() {
         val s = shot; val these = only.ifEmpty { lines } // of this screen, whatever is open by the time it is sent
         Lens.net.execute {
             if (id != run) return@execute
-            val r = runCatching { Lens.improve(these, s?.app.orEmpty().ifEmpty { "photo" }, keep = s?.picked != true, picked = only.isNotEmpty(), auto = auto) }
+            val r = runCatching { Lens.improve(these, page = lines, app = s?.app.orEmpty().ifEmpty { "photo" }, keep = s?.picked != true, picked = only.isNotEmpty(), auto = auto) }
             ui(id) {
                 if (!auto) enable(true)
                 view.invalidate()

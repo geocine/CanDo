@@ -379,14 +379,14 @@ object Lens {
     fun readBack(zh: String): String? = runCatching { TextLogic.tidy(run(translator, zh)) }.getOrNull()
 
     /** Everything [translateLocal] left in Chinese, by the AI on the internet. What gets no usable answer stays Chinese and is not sent again unasked. Blocking; call on [net]. */
-    fun translateOnline(lines: List<Line>, app: String, keep: Boolean = true, wanted: () -> Boolean = { true }): Reply? {
+    fun translateOnline(lines: List<Line>, app: String, keep: Boolean = true, page: List<Line> = lines, wanted: () -> Boolean = { true }): Reply? {
         var all: Reply? = null
         while (wanted()) {
             translateLocal(lines, cloud = true) // may have been answered since
             val left = lines.filter { l -> TextLogic.hasHan(l.text) && l.source == Source.NONE && synchronized(useless) { l.text !in useless } }
             val some = left.map { it.text }.distinct().take(80).toSet(); if (some.isEmpty()) break
             val part = left.filter { it.text in some }
-            val r = improve(part, app, keep, mark = true) ?: break
+            val r = improve(part, app, keep, mark = true, page = page) ?: break
             synchronized(useless) { if (useless.size > 5000) useless.clear(); part.filter { it.source == Source.NONE }.forEach { useless += it.text } }
             all = r.copy(tokens = r.tokens + (all?.tokens ?: 0))
         }
@@ -397,18 +397,18 @@ object Lens {
     const val DOUBT = "⚠ "
 
     /** Sends only the lines the free tiers could not settle, once each. Blocking; call on [net]. */
-    fun improve(lines: List<Line>, app: String, keep: Boolean = true, picked: Boolean = false, auto: Boolean = false, mark: Boolean = false): Reply? {
+    fun improve(lines: List<Line>, app: String, keep: Boolean = true, picked: Boolean = false, auto: Boolean = false, mark: Boolean = false, page: List<Line> = lines): Reply? {
         // Lines the reader picked are asked again whatever they say now, and the answer replaces what was saved.
         val todo = lines.filter { TextLogic.hasHan(it.text) && (picked || it.source == Source.DEVICE || it.source == Source.NONE) }
         // Unasked, each text is sent once at most, even if the answer could not be used.
         val texts = todo.map { it.text }.distinct().filter { !auto || synchronized(tried) { it !in tried } }.take(80)
         if (texts.isEmpty()) return null
         val short = picked && brain.usable && texts.size <= 6
-        val (map, reply) = if (short && !llm.ready) llm.translateOnPhone(texts) else runCatching { llm.translate(texts) }.getOrElse { if (short) llm.translateOnPhone(texts) else throw it }
+        val (map, reply) = if (short && !llm.ready) llm.translateOnPhone(texts) else runCatching { llm.translate(texts, page, app) }.getOrElse { if (short) llm.translateOnPhone(texts) else throw it }
         if (reply.fromPhone) { for ((i, en) in map) todo.filter { it.text == texts[i] }.forEach { suggest(it, en, app, keep) }; return reply }
         synchronized(tried) { if (tried.size > 5000) tried.clear(); tried += texts }
         for ((i, en) in map) {
-            val zh = texts[i]
+            val zh = texts[i]; if (en.trim() == "?") continue
             if (picked) { todo.filter { it.text == zh }.forEach { correct(it, en, app, keep) }; continue }
             if (!TextLogic.numbersKept(zh, en) || TextLogic.inventsNumbers(zh, en) || TextLogic.hasHan(en) || !TextLogic.sameNot(zh, en)) {
                 // Nothing else will translate it, so it is shown with a sign that says: check this. It is never written down.
@@ -419,7 +419,7 @@ object Lens {
             LensService.instance?.renamed(zh, en)
             val t = TextLogic.template(zh)
             val reusable = TextLogic.templatize(t.numbers, zh, en)
-            if (!keep || !mayKeep(app) || !TextLogic.mayPersist(zh)) { synchronized(memory) { memory[zh] = en }; synchronized(online) { if (reusable != null) online[t.key] = reusable else online[zh] = en }; continue }
+            if (!keep || !mayKeep(app) || !TextLogic.mayPersist(zh) || todo.any { it.text == zh && TextLogic.isPiece(it, page) }) { synchronized(memory) { memory[zh] = en }; synchronized(online) { if (reusable != null) online[t.key] = reusable else online[zh] = en }; continue }
             if (reusable != null) store.cache(t.key, reusable, Store.AI) else store.cache(zh, en, Store.AI)
         }
         return reply
@@ -431,6 +431,9 @@ object Lens {
     private val CHATS = setOf("com.tencent.mm", "com.tencent.mobileqq", "com.tencent.wework", "com.alibaba.android.rimet",
         "com.whatsapp", "org.telegram.messenger", "com.google.android.apps.messaging", "com.samsung.android.messaging",
         "com.whatsapp.w4b", "jp.naver.line.android", "com.facebook.orca", "org.thoughtcrime.securesms", "com.discord", "com.kakao.talk", "com.viber.voip", "com.ss.android.lark")
+
+    /** Shops and menus inside WeChat. They are pages like any other app's, not messages. */
+    const val MINI = "com.tencent.mm:mini"
 
     fun isChat(app: String) = app in CHATS
 

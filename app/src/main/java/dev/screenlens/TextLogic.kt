@@ -688,6 +688,31 @@ object TextLogic {
 
     fun encodeBatch(texts: List<String>) = texts.mapIndexed { i, s -> "${i + 1}|${mask(s)}" }.joinToString("\n")
 
+    /** The [texts] to translate by number, where they stand, and what is near them after a "-". */
+    fun encodePage(texts: List<String>, page: List<Line>): String {
+        val number = texts.withIndex().associate { it.value to it.index + 1 }
+        val w = maxOf(1, page.maxOfOrNull { it.right } ?: 1); val h = maxOf(1, page.maxOfOrNull { it.bottom } ?: 1)
+        val asked = page.filter { it.text in number }; val seen = HashSet<Int>()
+        val rows = readingOrder(page).mapNotNull { l ->
+            val n = number[l.text]?.takeIf { seen.add(it) }
+            if (n == null && (l.text.isBlank() || l.state.startsWith("icon") || asked.none { kotlin.math.abs(it.cy - l.cy) < h / 5 })) return@mapNotNull null
+            val at = "${100 * l.left / w},${100 * l.top / h},${100 * (l.right - l.left) / w},${100 * (l.bottom - l.top) / h}"
+            if (n != null) "T$n $at ${mask(l.text)}" else "- $at ${mask(l.text)}" + (l.english?.takeIf { it != l.text }?.let { " = ${mask(it)}" } ?: "")
+        }
+        // A text that is not on the page any more is still answered.
+        return (rows + number.values.filter { it !in seen }.map { "T$it 0,0,0,0 ${mask(texts[it - 1])}" }).joinToString("\n")
+    }
+
+    /** Only lines that name an item we asked for. A line about the context would otherwise end up on another item. */
+    fun decodePage(reply: String, count: Int) = decodeBatch(reply.lines().map { it.trim() }.filter { it.startsWith("T") }.joinToString("\n") { it.drop(1) }, count)
+
+    /** One line of a longer text: more of it stands close above or below, starting at the same place. Its English is only right there. */
+    fun isPiece(l: Line, page: List<Line>): Boolean {
+        val tall = l.bottom - l.top
+        return page.any { o -> o !== l && hasHan(o.text) && kotlin.math.abs(o.left - l.left) < tall && kotlin.math.abs((o.bottom - o.top) - tall) < tall * .4f &&
+            (if (o.top >= l.top) o.top - l.bottom else l.top - o.bottom).let { it > -tall / 2 && it < tall * .9f } && o.top != l.top }
+    }
+
     fun decodeBatch(reply: String, count: Int): Map<Int, String> =
         reply.lines().mapNotNull { row ->
             val m = Regex("""^\s*(\d+)\s*\|\s*(.+?)\s*$""").find(row) ?: return@mapNotNull null

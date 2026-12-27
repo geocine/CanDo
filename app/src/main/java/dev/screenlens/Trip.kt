@@ -74,6 +74,9 @@ object TripLogic {
     }
 
     private val clock = Regex("\\d{1,2}[:：]\\d{2}(?:[:：]\\d{2})")
+    const val WECHAT = "com.tencent.mm"
+    /** Whether WeChat shows a mini program, from the page it has just opened. A dialog or a menu says nothing about the page under it. */
+    fun mini(page: String, was: Boolean) = when { ".plugin.appbrand." in page -> true; !page.startsWith("$WECHAT.") || ".widget." in page || page.endsWith("Dialog") -> was; else -> false }
     /** The same for a countdown at every tick. */
     fun still(s: String) = clock.replace(s, "#")
 
@@ -203,7 +206,7 @@ class Trip(ctx: Context) {
         private val format = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.ENGLISH)
         fun date(at: Long): String = format.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
 
-        private val names = mapOf("photo" to "Photo", "picture" to "Saved picture", "" to "Unknown app", "com.tencent.mm" to "WeChat", "com.whatsapp" to "WhatsApp", "com.taobao.taobao" to "Taobao", "com.tmall.wireless" to "Tmall", "com.jingdong.app.mall" to "JD", "com.xunmeng.pinduoduo" to "Pinduoduo",
+        private val names = mapOf("photo" to "Photo", "picture" to "Saved picture", "" to "Unknown app", "com.tencent.mm" to "WeChat", Lens.MINI to "WeChat mini program", "com.whatsapp" to "WhatsApp", "com.taobao.taobao" to "Taobao", "com.tmall.wireless" to "Tmall", "com.jingdong.app.mall" to "JD", "com.xunmeng.pinduoduo" to "Pinduoduo",
             "com.sankuai.meituan" to "Meituan", "com.sankuai.meituan.takeoutnew" to "Meituan Waimai", "com.dianping.v1" to "Dianping", "me.ele" to "Ele.me", "com.eg.android.AlipayGphone" to "Alipay",
             "com.autonavi.minimap" to "Amap", "com.baidu.BaiduMap" to "Baidu Maps", "com.sdu.didi.psnger" to "DiDi", "ctrip.android.view" to "Ctrip", "com.MobileTicket" to "12306", "com.Qunar" to "Qunar",
             "com.xingin.xhs" to "RedNote", "com.ss.android.ugc.aweme" to "Douyin", "com.android.chrome" to "Chrome")

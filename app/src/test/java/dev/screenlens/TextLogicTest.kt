@@ -63,6 +63,11 @@ class TextLogicTest {
     }
 
     @Test fun batchDecodingIgnoresJunk() {
+        val page = listOf(Line(1, "黑糖珍珠", 100, 100, 300, 140), Line(2, "奶茶(中)", 100, 150, 300, 190), Line(3, "¥9", 100, 300, 140, 340), Line(4, "首页", 0, 1900, 1000, 2000).apply { english = "Home" }, Line(5, "可乐", 600, 150, 700, 190))
+        assertEquals("T1 10,5,20,2 黑糖珍珠\nT2 10,7,20,2 奶茶(中)\n- 60,7,10,2 可乐\n- 10,15,4,2 ¥9", TextLogic.encodePage(listOf("黑糖珍珠", "奶茶(中)"), page))
+        assertEquals("T1 0,95,100,5 首页\nT2 0,0,0,0 走了", TextLogic.encodePage(listOf("首页", "走了"), page))
+        assertEquals(mapOf(0 to "Medium)"), TextLogic.decodePage("4|Drink A\n1|Cup design\nT1|Medium)\n- |x\nT9|y", 1))
+        assertEquals(listOf(true, true, false, false, false), page.map { TextLogic.isPiece(it, page) })
         assertEquals(mapOf(0 to "Pay", 1 to "Order | list"), TextLogic.decodeBatch("Sure:\n1|Pay\n2| Order | list\n9|x", 2))
     }
 

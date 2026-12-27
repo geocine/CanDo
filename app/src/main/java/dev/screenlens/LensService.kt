@@ -48,6 +48,9 @@ class LensService : AccessibilityService() {
     @Volatile private var generation = 0
     private var firstChange = 0L
     private var current = ""
+    private var mini = false // WeChat shows a mini program, not messages
+    /** The app in front. Only what WeChat itself announced as a mini program counts as one; in doubt it is a chat. */
+    private fun front(): String? = rootInActiveWindow?.packageName?.toString()?.let { if (mini && it == TripLogic.WECHAT) Lens.MINI else it }
 
     // Live mode. Times are uptime, so a changed clock cannot upset them.
     private var lastScroll = 0L
@@ -149,6 +152,7 @@ class LensService : AccessibilityService() {
         if (pkg == packageName && moved(e) && e.className == "android.view.View") return
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             current = pkg
+            if (pkg == TripLogic.WECHAT) mini = TripLogic.mini(e.className?.toString().orEmpty(), mini)
             if (locked && !isLocked()) { locked = false; showBubble(!Front.showing) } // in case the unlock was not announced
         }
         if (pkg == packageName && e.className?.startsWith("dev.screenlens.Lens") == true) { clearOverlay(); return }
@@ -223,7 +227,7 @@ class LensService : AccessibilityService() {
         // One at a time. A reading of a screen that has gone does not count: it stops by itself.
         if (taking || reading == generation) { again = true; return }
         firstChange = 0
-        val app = rootInActiveWindow?.packageName?.toString()
+        val app = front()
         if (app == packageName && current.startsWith("dev.screenlens") && (LensActivity.visible || Front.showing)) return
         val gen = generation
         gap = if (now - lastShot > gap + 600) GAP else minOf(gap * 3 / 2, if (saving) 4000L else 1500L)
@@ -330,7 +334,7 @@ class LensService : AccessibilityService() {
         val some = all.filter { l -> val k = TripLogic.still(l.text).replace(figures, "0"); k == l.text || l.source != Source.NONE || (asks[k] ?: 0) < 5 }
         some.filter { it.source == Source.NONE }.map { TripLogic.still(it.text).replace(figures, "0") }.toSet().forEach { asks[it] = (asks[it] ?: 0) + 1 }
         val began = SystemClock.uptimeMillis()
-        val r = if (!wanted()) return else runCatching { if (Lens.llm.ready) Lens.translateOnline(some, app, keep, ::wanted) else throw LlmError("", false) }
+        val r = if (!wanted()) return else runCatching { if (Lens.llm.ready) Lens.translateOnline(some, app, keep, all, ::wanted) else throw LlmError("", false) }
         if (r.isFailure) { main.post {
             if (live && !told) { told = true; toast("Gemini cannot be reached, so new text stays in Chinese.") }
             main.postDelayed({ if (wanted()) Lens.net.execute { online(all, app, keep, gen, rev) } }, 15_000) // the same screen may still be there when it is back
@@ -358,7 +362,7 @@ class LensService : AccessibilityService() {
                 }
                 showBubble(!Front.showing)
                 if (b == null) { toast("Could not read this screen (error $error)"); return@callback }
-                val app = rootInActiveWindow?.packageName?.toString() ?: current; val alone = alone()
+                val app = front() ?: current; val alone = alone()
                 Lens.work.execute {
                     val nodes = runCatching { nodes() }.getOrDefault(emptyList())
                     main.post {
@@ -430,7 +434,7 @@ class LensService : AccessibilityService() {
     fun pointAt(r: Rect, shot: Shot, attempt: Int = 0) {
         main.postDelayed({
             val app = rootInActiveWindow?.packageName?.toString()
-            if (shot.app.isNotEmpty() && app != shot.app) {
+            if (shot.app.isNotEmpty() && app != shot.app.substringBefore(':')) {
                 if (attempt < 4) pointAt(r, shot, attempt + 1) else toast("The app is not in front any more. Open it and tap the bubble again.")
                 return@postDelayed
             }

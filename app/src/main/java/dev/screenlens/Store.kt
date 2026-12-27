@@ -17,9 +17,12 @@ import javax.crypto.spec.GCMParameterSpec
 /** Settings, keys (encrypted by the Android Keystore), the token budget and the translation cache. */
 class Store(ctx: Context) {
     private val prefs = ctx.getSharedPreferences("lens", Context.MODE_PRIVATE)
-    private val db = object : SQLiteOpenHelper(ctx, "cache.db", null, 2) {
+    private val db = object : SQLiteOpenHelper(ctx, "cache.db", null, 3) {
         override fun onCreate(d: SQLiteDatabase) = d.execSQL("CREATE TABLE t(zh TEXT PRIMARY KEY, en TEXT NOT NULL, src INTEGER NOT NULL DEFAULT 1)")
-        override fun onUpgrade(d: SQLiteDatabase, a: Int, b: Int) { if (a < 2) {
+        override fun onUpgrade(d: SQLiteDatabase, a: Int, b: Int) {
+            // Labels the AI made one by one, without seeing the page. Sentences and corrections stay.
+            if (a == 2) d.execSQL("DELETE FROM t WHERE src=1 AND zh NOT LIKE '%>en:%' AND zh NOT LIKE '%>zh:%'")
+            if (a < 2) {
             d.execSQL("ALTER TABLE t ADD COLUMN src INTEGER NOT NULL DEFAULT 1")
             d.execSQL("DELETE FROM t WHERE zh LIKE '%{%'") // older versions could fit a number where it does not belong, like 19:00 AM
         } }

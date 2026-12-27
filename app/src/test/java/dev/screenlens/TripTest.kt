@@ -12,6 +12,13 @@ class TripTest {
         e(3, "Ctrip", "Hotels in Shanghai", "汉庭酒店 = Hanting Hotel\n¥259 = ¥259"),
     )
 
+    @Test fun aMiniProgramIsNotAChat() {
+        val shop = "com.tencent.mm.plugin.appbrand.ui.AppBrandUI"
+        assertTrue(TripLogic.mini(shop, false)); assertTrue(TripLogic.mini("com.tencent.mm.ui.widget.dialog.x", true)); assertTrue(TripLogic.mini("android.app.Dialog", true))
+        for (chat in listOf("com.tencent.mm.ui.LauncherUI", "com.tencent.mm.ui.chatting.ChattingUI", "com.tencent.mm.plugin.sns.ui.SnsTimeLineUI")) assertFalse(TripLogic.mini(chat, true))
+        assertFalse(TripLogic.mini("android.widget.FrameLayout", false))
+    }
+
     @Test fun findsWhatWasSeen() {
         assertEquals(1L, TripLogic.search(all, "Which hotel had breakfast?").first().id)
         assertEquals(2L, TripLogic.search(all, "how much was the hot pot place").first().id)
