@@ -77,6 +77,14 @@ class TextLogicTest {
         assertEquals(mapOf(0 to "Pay", 1 to "Order | list"), TextLogic.decodeBatch("Sure:\n1|Pay\n2| Order | list\n9|x", 2))
     }
 
+    @Test fun chineseToCopy() {
+        val a = TextLogic.decodeAnswer("""{"answer":"Put it in the search box.","write":[{"zh":"冰美式","en":"Iced Americano"},{"zh":"","en":"x"},{"zh":"电话[hidden]","en":"y"},{"zh":"冰美式","en":"again"}],"target":null}""", setOf())
+        assertEquals(listOf(Write("冰美式", "Iced Americano")), a.write)
+        assertTrue(TextLogic.decodeAnswer("""{"answer":"x","write":null}""", setOf()).write.isEmpty())
+        assertTrue(TextLogic.isGoal("order lunch")); assertTrue(TextLogic.isGoal("I want to rent a bike"))
+        for (s in listOf("I need to type iced coffee in Chinese", "tell the seller no onions", "where is the search box?")) assertFalse(s, TextLogic.isGoal(s))
+    }
+
     @Test fun answersAreValidated() {
         val a = TextLogic.decodeAnswer("""```json
 {"answer":"Tap Pay","target":4,"warning":null,"need_image":false}
@@ -275,7 +283,7 @@ class TextLogicTest {
             "一百二" to "120", "三万五吧" to "35000吧", "便宜点，两百五。" to "便宜点，250。", "万一" to "万一", "千万不要" to "千万不要", "第一百" to "第一百", "一百零二" to "102")) assertEquals(a, b, TextLogic.countable(a))
         assertFalse(TextLogic.whole("[#01]", 1)); assertTrue(TextLogic.whole((1..12).joinToString { "[#$it]" }, 12))
         val m = TextLogic.merge(listOf(line(1, "没付款", 0, 0, 200, 40)), listOf(NodeBox(0, 0, 200, 40, false, "付款", "")), 1080, 2340); assertEquals("没付款", m[0].text)
-        Task.clear(); Task.remember("x".repeat(74) + " 13812345678", "OK"); assertFalse("138" in Task.history[0]); Task.clear()
+        Task.clear(); Task.remember(Turn("x".repeat(194) + " 13812345678", "OK", listOf(Write("请打13812345678", "Call 13812345678")))); assertFalse("138" in Task.history[0]); assertTrue("TYPE 请打" in Task.history[0]); Task.clear()
     }
 
     @Test fun secondReviewersFaults() {

@@ -44,6 +44,9 @@ class LensActivity : Activity() {
     private lateinit var warn: TextView
     private lateinit var note: TextView
     private lateinit var goal: EditText
+    private lateinit var before: LinearLayout // the conversation above the newest answer
+    private lateinit var chinese: LinearLayout // Chinese to copy, under it
+    private lateinit var scroll: ScrollView
     private lateinit var showMe: Button
     private lateinit var improve: Button
     private lateinit var phone: Button
@@ -61,7 +64,7 @@ class LensActivity : Activity() {
     private lateinit var copy: Button; private lateinit var map: Button
     private var lines: List<Line> = emptyList()
     @Volatile private var run = 0
-    private var lastQuestion: String? = null
+    private var lastQuestion: String? = null; private var lastSaid: String? = null
     private val ui by lazy { Ui(this) }
     private fun dp(v: Int) = ui.dp(v)
     private var waiting: String? = null // said while an answer was still on its way
@@ -92,7 +95,7 @@ class LensActivity : Activity() {
         warn = ui.text("", 15f, Ui.DARK, bold = true).apply { background = ui.box(Ui.WARN, 12); setPadding(dp(14), dp(10), dp(14), dp(10)); visibility = View.GONE }
         note = TextView(this).apply { textSize = 13f; setTextColor(Ui.MUTED); setPadding(0, dp(4), 0, 0) }
         goal = EditText(this).apply {
-            hint = "Your goal, like: order lunch"
+            hint = ASK
             ui.style(this)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_SEND
@@ -118,11 +121,11 @@ class LensActivity : Activity() {
         copy = ui.icon(R.drawable.ic_copy, "Copy the Chinese") { Places.copy(this, chinese(), "Chinese copied"); note.text = "Chinese copied. Paste it into any app." }.apply { visibility = View.GONE }
         map = ui.icon(R.drawable.ic_trip, "Find it in Amap") { Places.search(this, chinese()) }.apply { visibility = View.GONE }
         val ask = listOf(
-            ui.button("What is this?") { ask(explain(), false) },
+            ui.button("What is this?") { ask(explain(), false, "What is this?") },
             next,
-            ui.button("Look at picture") { ask(lastQuestion ?: explain(), true) },
+            ui.button("Look at picture") { ask(lastQuestion ?: explain(), true, lastSaid ?: "What is this?") },
         )
-        val fresh = ui.button("New task") { Task.clear(); goal.setText(""); note.text = "Goal and earlier steps cleared" }
+        val fresh = ui.button("New task") { Task.clear(); goal.setText(""); goal.hint = ASK; lastQuestion = null; talk(); out.text = "Ask something, or say what you want to do."; note.text = "Goal and conversation cleared" }
         askButtons += ask + improve + write + writeAnywhere
         val chips = LinearLayout(this).apply { (listOf(showMe, phone, improve, copy, map) + ask + writeAnywhere + say + original + fresh).forEach { addView(it, LinearLayout.LayoutParams(if (it === copy || it === map) dp(56) else -2, dp(48)).apply { marginEnd = dp(8) }) } }
         panel = LinearLayout(this).apply {
@@ -132,9 +135,11 @@ class LensActivity : Activity() {
             isClickable = true // touches here are not for the picture
             visibility = View.GONE
             addView(warn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-            addView(object : ScrollView(context) {
-                override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(dp(180), View.MeasureSpec.AT_MOST))
-            }.apply { addView(out) })
+            before = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }; chinese = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            scroll = object : ScrollView(context) {
+                override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(if (View.MeasureSpec.getMode(h) == View.MeasureSpec.UNSPECIFIED) dp(260) else minOf(dp(260), View.MeasureSpec.getSize(h)), View.MeasureSpec.AT_MOST))
+            }.apply { addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(before); addView(out); addView(chinese) }) }
+            addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f)) // gives way when the keyboard needs the room
             addView(note)
             addView(ui.brain(), LinearLayout.LayoutParams(-1, -2))
             addView(chipRow.apply { isHorizontalScrollBarEnabled = false; addView(chips) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
@@ -177,6 +182,7 @@ class LensActivity : Activity() {
     private fun showPanel(on: Boolean, about: Line? = null) {
         panel.visibility = if (on) View.VISIBLE else View.GONE
         ui.paint(full, if (on) Ui.ACCENT else GLASS, 14, Ui.LINE)
+        if (on) scroll.post { scroll.scrollTo(0, out.top) }
         if (!on || about == null) return
         val top = view.isLow(about)
         (panel.layoutParams as FrameLayout.LayoutParams).let { it.gravity = if (top) Gravity.TOP else Gravity.BOTTOM; panel.layoutParams = it }
@@ -206,7 +212,7 @@ class LensActivity : Activity() {
         val id = ++run
         mic.stop(); waiting = null
         Task.expire()
-        goal.setText(Task.goal)
+        goal.setText(""); talk()
         lines = emptyList(); shot = null; lastQuestion = null
         showMe.visibility = View.GONE; phone.visibility = View.GONE
         chipRow.scrollTo(0, 0)
@@ -225,7 +231,7 @@ class LensActivity : Activity() {
                 // In a chat, Reply takes the place of List.
                 val chat = Lens.isChat(s.app) || (s.app == packageName && PracticeActivity.chatting)
                 write.visibility = if (chat) View.VISIBLE else View.GONE; list.visibility = if (chat) View.GONE else View.VISIBLE
-                goal.hint = if (s.picked) "Ask about this picture" else if (s.photo) "Ask about this photo" else "Your goal, like: order lunch" }
+                goal.hint = if (s.picked) "Ask about this picture" else if (s.photo) "Ask about this photo" else if (Task.goal.isEmpty()) ASK else "Goal: ${Task.goal}. Ask more" }
             val read = runCatching { Lens.readAll(s) }
             val quick = read.getOrDefault(emptyList())
             ui(id) { lines = quick; view.lines = quick; if (quick.isNotEmpty()) write.isEnabled = true } // Reply needs no translation
@@ -247,7 +253,7 @@ class LensActivity : Activity() {
                     read.isFailure -> "Reading the text failed. You can still press Look at picture."
                     found.isEmpty() -> if (s.picked) "No text found in this picture." else if (s.photo) "No text found. Try again closer, with more light and less shine." else "No text found. If the screen looks black, this app blocks screenshots."
                     s.photo -> "Tap any text to read it, or ask below."
-                    else -> "Tap or circle something, or say what you want to do."
+                    else -> "Ask anything about this screen, or tap or circle something."
                 }
                 if (cloud) { note.text = ASKING; finish(id, s, found) { online(found) }; return@ui }
                 note.text = when {
@@ -295,27 +301,54 @@ class LensActivity : Activity() {
 
     private fun hideKeys() { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(goal.windowToken, 0); goal.clearFocus() }
 
-    /** What was said or typed: a question is asked as it is, anything else becomes the goal. */
+    /** Shows the conversation so far above [out], which is about to say something new. */
+    private fun talk() {
+        before.removeAllViews(); chinese.removeAllViews()
+        for (t in Task.turns) {
+            before.addView(ui.text("“${t.question}”", 14f, Ui.ACCENT))
+            before.addView(ui.text(t.answer, 14f, Ui.MUTED).apply { setTextIsSelectable(true) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+            t.write.forEach { copyable(before, it) }
+            before.addView(View(this), LinearLayout.LayoutParams(-1, dp(14)))
+        }
+        scroll.post { scroll.scrollTo(0, out.top) }
+    }
+
+    /** Chinese in large characters. Copying it leads straight back to the app it is for. */
+    private fun copyable(to: LinearLayout, w: Write) {
+        to.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; background = ui.box(Ui.RAISED, 14); setPadding(dp(14), dp(10), dp(8), dp(10))
+            addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL
+                addView(ui.text(w.zh, 22f, Ui.INK, bold = true).apply { setTextIsSelectable(true) })
+                if (w.en.isNotEmpty()) addView(ui.text(w.en, 14f, Ui.MUTED))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ui.icon(R.drawable.ic_sound, "Say it") { speaker.say(w.zh, true) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+            addView(ui.icon(R.drawable.ic_copy, "Copy ${w.zh}", Ui.ACCENT) {
+                Places.copy(this@LensActivity, w.zh, "Copied. Hold the text box, then Paste.")
+                if (shot?.photo != true) finish()
+            }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+    }
+
+    /** What was said or typed is asked as it is. The first thing they want to do is also kept as the goal. */
     private fun go(said: String) {
         val q = said.trim()
         if (q.isEmpty()) { next(); return }
         if (!askButtons[0].isEnabled) { waiting = q; note.text = "Next: “$q”"; return }
-        if (shot?.photo == true || view.selected.isNotEmpty() || view.hasLoop || TextLogic.isQuestion(q)) {
-            goal.setText(Task.goal)
-            lastQuestion = q // for Look at picture, if there is no text to go by
-            ask(q, false, "“$q”\n\n")
-        } else { goal.setText(q); next() }
+        if (shot?.photo != true && view.selected.isEmpty() && !view.hasLoop && Task.turns.isEmpty() && TextLogic.isGoal(q)) { Task.goal = q; goal.hint = "Goal: $q. Ask more" }
+        goal.setText("")
+        lastQuestion = q; lastSaid = q // for Look at picture, if there is no text to go by
+        ask(q, false, q)
     }
 
     private fun onSelection() {
-        lastQuestion = null
+        lastQuestion = null; talk()
         showMe.visibility = View.GONE
         view.target = null
         val sel = view.selected
         listOf(copy, map).forEach { b -> b.visibility = if (sel.any { TextLogic.hasHan(it.text) }) View.VISIBLE else View.GONE }
         caution(if (sel.any { TextLogic.spendsMoney(it.text) }) PAYS else null)
         if (sel.isEmpty() && !view.hasLoop) { // a tap on nothing clears the view
-            out.text = "Tap or circle something, or say what you want to do."; showPanel(false); return
+            out.text = "Ask anything about this screen, or tap or circle something."; showPanel(false); return
         }
         Lens.llm.wake()
         showPanel(true, sel.maxByOrNull { it.bottom } ?: view.loopLine())
@@ -349,18 +382,18 @@ class LensActivity : Activity() {
         else "What is this screen for, and what are the main choices?"
 
     private fun next() {
-        Task.goal = goal.text.toString().trim()
-        if (shot?.photo == true) { ask(Task.goal.ifEmpty { explain() }, false); return }
+        if (goal.text.isNotBlank()) { go(goal.text.toString()); return }
+        if (shot?.photo == true) { ask(explain(), false, "What is this?"); return }
         val q = if (Task.goal.isEmpty()) "What are the sensible next steps on this screen, and which one item is the main one?"
         else "What one thing do I tap or do next to reach my goal?"
-        ask(q, false)
+        ask(q, false, "What do I tap next?")
     }
 
-    private fun ask(question: String, wantPicture: Boolean, head: String = "") {
+    /** [said]: the question as the reader sees it. */
+    private fun ask(question: String, wantPicture: Boolean, said: String) {
         val s = shot ?: return
         if (!askButtons[0].isEnabled) return // the keyboard's Send key while an answer is on its way
-        val id = run
-        Task.goal = goal.text.toString().trim()
+        val id = run; val head = "“$said”\n\n"
         mic.stop(); hideKeys()
         val selected = view.selected.map { it.id }
         val loop = view.loopBounds
@@ -370,7 +403,7 @@ class LensActivity : Activity() {
             out.text = "No text was found, so there is nothing to ask about yet. Press “Look at picture” to send a screenshot instead. Private details in it cannot be hidden."
             return
         }
-        lastQuestion = question
+        lastQuestion = question; lastSaid = said; Task.expire(); talk()
         enable(false); showMe.visibility = View.GONE; view.target = null
         out.text = head + if (Lens.llm.quick) "Thinking…" else "Thinking… The AI on this phone needs about 10 seconds to start."; note.text = ""; caution(null)
         val snapshot = lines
@@ -401,9 +434,11 @@ class LensActivity : Activity() {
                     view.target = target; showPanel(true, target)
                     showMe.visibility = if (view.target != null && LensService.instance != null && !s.photo) View.VISIBLE else View.GONE
                     chipRow.post { chipRow.smoothScrollTo(0, 0) } // Show me where is the first button
-                    Task.remember(question, a.text)
-                    Lens.trip.asked(place(s), question, a.text)
-                }, { out.text = head + (it.message ?: "Something went wrong.") })
+                    a.write.forEach { copyable(chinese, it) }
+                    Task.remember(Turn(said, a.text, a.write))
+                    Lens.trip.asked(place(s), question, a.text + a.write.joinToString("") { "\n${it.zh} = ${it.en}" })
+                }, { out.text = head + (it.message ?: "Something went wrong."); if (said == question && goal.text.isEmpty()) goal.setText(said) })
+                scroll.post { scroll.scrollTo(0, out.top) }
             }
         }
     }
@@ -421,6 +456,7 @@ class LensActivity : Activity() {
         var visible = false
         private val GLASS = Color.rgb(24, 26, 32)
         private const val ASKING = "Asking Gemini…"
+        private const val ASK = "Ask, or say what you want to do"
         private const val PAYS = "This may spend money or start a subscription. Check the amount first."
     }
 }

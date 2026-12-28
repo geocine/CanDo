@@ -9,7 +9,7 @@
 
 - **Tap the bubble:** English over the Chinese in any app, on the phone, free
 - **Hold the bubble:** live labels while you scroll, also on the phone
-- **Circle and ask:** say or type a question, find out what something is, or what to tap next, with a red ring on the real app
+- **Ask:** talk with it about the whole screen, or circle one thing. Get the Chinese to type into a search box or a note, copy it and paste it. Say or type a question, find out what something is, or what to tap next, with a red ring on the real app
 - **Menus and signs:** photograph a menu for dishes, prices and what the restaurant marks as popular, then show the waiter an order card in Chinese
 - **Chat replies:** in WhatsApp, WeChat and others, say or type what you want in English, or ask for suggestions, then copy the Chinese and paste it
 - **Talk:** speak English, they hear Chinese, and back again. Online, AI words it the way a local would. Without internet, the phone does it

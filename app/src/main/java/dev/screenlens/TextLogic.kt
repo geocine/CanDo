@@ -26,7 +26,12 @@ enum class Source { NONE, GLOSSARY, CACHE, DEVICE, AI }
 
 data class Template(val key: String, val numbers: List<String>)
 
-data class Answer(val text: String, val targetId: Int?, val warning: String?, val needsImage: Boolean, val labels: Map<Int, String> = emptyMap())
+data class Answer(val text: String, val targetId: Int?, val warning: String?, val needsImage: Boolean, val labels: Map<Int, String> = emptyMap(), val write: List<Write> = emptyList())
+
+/** Chinese the reader can copy into the app they are in, and what it means. */
+data class Write(val zh: String, val en: String)
+/** One question and its answer, as it was shown. */
+class Turn(val question: String, val answer: String, val write: List<Write>)
 
 /** A node from the accessibility tree, reduced to what we use. */
 data class NodeBox(
@@ -645,6 +650,9 @@ object TextLogic {
         return Checked(back, if (d.trimEnd('.').equals("OK", true)) "" else d)
     }
 
+    /** "Order lunch" is what somebody is here for. "I need to type iced tea in Chinese" is a request, and so is anything said later on. */
+    fun isGoal(s: String) = !isQuestion(s) && !Regex("(?i)\\b(?:chinese|characters?|type|write|spell|translate|say|tell|show|explain|give|yes|no|ok|okay|thanks?|thank you)\\b").containsMatchIn(s)
+
     /** Every private number that was held back is there exactly once, and none was made up. */
     fun whole(s: String, count: Int) = Regex("""\[#\d+]""").findAll(s).map { it.value }.sorted().toList() == (1..count).map { "[#$it]" }.sorted()
 
@@ -741,6 +749,7 @@ object TextLogic {
             if (o.isNull("warning")) null else o.optString("warning").ifBlank { null },
             o.optBoolean("need_image", false),
             o.optJSONObject("labels")?.let { l -> l.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.takeIf { it in validIds }?.let { it to l.optString(k) } }.toMap() }.orEmpty(),
+            o.optJSONArray("write")?.let { w -> (0 until w.length()).mapNotNull { w.optJSONObject(it) }.map { Write(it.optString("zh").trim(), it.optString("en").trim()) }.filter { it.zh.isNotEmpty() && "[hidden]" !in it.zh }.distinctBy { it.zh }.take(3) }.orEmpty(),
         )
     }
 }

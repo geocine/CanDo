@@ -44,19 +44,23 @@ class Shot(val bitmap: Bitmap, val app: String, val nodes: List<NodeBox>, val ph
 /** What the user is trying to do, so the next question does not have to repeat it. */
 object Task {
     var goal = ""
-    private val steps = ArrayDeque<String>()
+    /** The conversation so far; it goes on over the screens of one task. */
+    val turns = ArrayDeque<Turn>()
     private var touched = 0L
 
-    val history: List<String> get() { expire(); return steps.toList() }
+    val history: List<String> get() { expire(); return turns.takeLast(5).map { asked(it.question) + TextLogic.mask(it.answer).take(300) + it.write.joinToString("") { w -> " TYPE ${TextLogic.mask(w.zh).take(120)}" } } }
+    /** How a question begins in [history]. Masked first, or a cut number is not recognised. */
+    fun asked(question: String) = "Q ${TextLogic.mask(question).take(200)} A "
 
-    fun remember(question: String, answer: String) {
-        steps += "Q ${TextLogic.mask(question).take(80)} A ${TextLogic.mask(answer).take(160)}" // sent again with the next question; mask first, or a cut number is not recognised
-        while (steps.size > 3) steps.removeFirst()
+    fun remember(t: Turn) {
+        if (turns.lastOrNull()?.question == t.question) turns.removeLastOrNull() // asked again, with a picture
+        turns += t
+        while (turns.size > 12) turns.removeFirst()
         touched = System.currentTimeMillis()
     }
 
-    fun expire() { if (System.currentTimeMillis() - touched > 20 * 60_000 && steps.isNotEmpty()) clear() }
-    fun clear() { goal = ""; steps.clear() }
+    fun expire() { if (System.currentTimeMillis() - touched > 20 * 60_000 && turns.isNotEmpty()) clear() }
+    fun clear() { goal = ""; turns.clear() }
 }
 
 /** Our own full-screen pages hide the bubble while any of them is showing. */
