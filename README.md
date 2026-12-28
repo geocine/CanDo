@@ -49,6 +49,7 @@ The recorder needs speech recognition on that PC: an NVIDIA card with 5 GB free,
 | Pasted Chinese, phrases, voice typing | Nothing. Speech is recognised on the phone | 0 |
 | Chat reply | Up to 12 messages on the screen and what you want to say | 400 to 550 |
 | Talk, unless you turn off **Use AI** there | That sentence and the two before it | 170 |
+| Talk with **Gemini only** on | The same, and your Chinese once more to check it before it is spoken | 170 to 500 |
 | Pasted English, unless **Use AI** is off | That text | 170 for three sentences |
 | Better translation | Lines the phone was unsure of, once each | 200 |
 | Recorder, with **Live translation** on or when you press **Translate** | The sound to your home PC only, its text to the AI | 50 per sentence |

@@ -637,6 +637,14 @@ object TextLogic {
         } } to kept
     }
 
+    /** [back]: what a listener will understand. [wrong]: how that differs from what was meant, or empty. */
+    data class Checked(val back: String, val wrong: String)
+    fun decodeCheck(s: String): Checked? {
+        fun row(k: String) = s.lines().map { it.trim() }.firstOrNull { it.startsWith("$k|") }?.drop(2)?.trim()
+        val back = row("B")?.takeIf { it.isNotEmpty() } ?: return null; val d = row("D")?.takeIf { it.isNotEmpty() } ?: return null
+        return Checked(back, if (d.trimEnd('.').equals("OK", true)) "" else d)
+    }
+
     /** Every private number that was held back is there exactly once, and none was made up. */
     fun whole(s: String, count: Int) = Regex("""\[#\d+]""").findAll(s).map { it.value }.sorted().toList() == (1..count).map { "[#$it]" }.sorted()
 

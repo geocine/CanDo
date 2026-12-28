@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TextLogicTest {
+    @Test fun checkBeforeSaying() {
+        assertEquals(TextLogic.Checked("No peanuts, please.", ""), TextLogic.decodeCheck("B|No peanuts, please.\nD|OK"))
+        assertEquals("It says 15, not 50", TextLogic.decodeCheck("B| 15 yuan \n D| It says 15, not 50")!!.wrong)
+        assertNull(TextLogic.decodeCheck("B|No peanuts")); assertNull(TextLogic.decodeCheck("OK")); assertNull(TextLogic.decodeCheck("B|\nD|OK"))
+    }
+
     private fun line(id: Int, t: String, l: Int, top: Int, r: Int, b: Int) = Line(id, t, l, top, r, b)
 
     @Test fun hanDetection() {
