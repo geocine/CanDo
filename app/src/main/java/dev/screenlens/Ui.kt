@@ -40,6 +40,7 @@ class Ui(private val ctx: Context) {
 
     fun button(s: String, color: Int = RAISED, click: () -> Unit) = Button(ctx).apply {
         text = s; isAllCaps = false; textSize = 15f * zoom; gravity = Gravity.CENTER
+        maxLines = 100; ellipsize = null // Samsung cuts a button off after two lines
         paint(this, color)
         stateListAnimator = null
         minWidth = 0; minimumWidth = 0; minHeight = dp(48); minimumHeight = dp(48)
