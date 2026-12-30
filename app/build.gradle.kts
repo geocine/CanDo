@@ -10,8 +10,8 @@ android {
         applicationId = "dev.screenlens"
         minSdk = 30
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.13"
+        versionCode = 22
+        versionName = "1.14"
     }
     // x86_64 is only for the emulator; drop it with -Pphone for a smaller APK.
     defaultConfig.ndk.abiFilters += if (project.hasProperty("phone")) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")
@@ -38,6 +38,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.3.4")
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0") // live speech to the home PC
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

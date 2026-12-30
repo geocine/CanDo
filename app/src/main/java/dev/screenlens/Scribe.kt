@@ -21,6 +21,8 @@ class Home(private val store: Store, private val net: android.net.ConnectivityMa
     /** The token is wrong: asking again does not help until it is changed. */
     @Volatile var refused = false; private set
     val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+    /** It can pass live speech on to Gemini, and could be reached a moment ago. */
+    @Volatile var listens = false
 
     /** Set up, and allowed: the same settings that keep text on the phone keep sound here too. */
     val allowed get() = !store.phoneOnly && store.route != "direct" && store.relayUrl.isNotEmpty() && store.relayToken.isNotEmpty() && Llm.allowedRelay(store.relayUrl)
@@ -36,7 +38,7 @@ class Home(private val store: Store, private val net: android.net.ConnectivityMa
     }
 
     /** Blocking. */
-    fun look() { if (!allowed) now(State.NONE) else try { read(call("/health", null).optJSONObject("speech")) } catch (_: HomeError) {} }
+    fun look() { if (!allowed) now(State.NONE) else try { val o = call("/health", null); listens = o.optBoolean("listen"); read(o.optJSONObject("speech")) } catch (_: HomeError) { listens = false } }
     /** Load it before it is needed, or give the memory back. Blocking. */
     fun load(on: Boolean) { if (allowed) try { read(call("/speech", """{"load":$on}""".toByteArray()).optJSONObject("speech")) } catch (_: HomeError) {} }
 

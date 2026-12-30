@@ -5,6 +5,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { real, Speech, SpeechError } from "./speech";
+import { Listener, transcribe } from "./listen";
 
 const env = process.env;
 const here = fileURLToPath(new URL(".", import.meta.url)).replaceAll("\\", "/");
@@ -68,6 +69,8 @@ function fromGemini(j: any) {
   };
 }
 
+const LIVE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+
 const today = () => new Date().toISOString().slice(0, 10);
 type Usage = { day: string; tokens: number; calls: number };
 let usage: Usage = { day: today(), tokens: 0, calls: 0 };
@@ -89,16 +92,38 @@ while (!hostname) { await Bun.sleep(3000); hostname = tailnet(); } // at boot we
 
 const fail = (status: number, message: string) => Response.json({ error: { message } }, { status });
 
-const server = Bun.serve({
+const spend = (tokens: number) => { const c = current(); c.calls++; c.tokens += tokens; return Bun.write(USAGE, JSON.stringify(c)); };
+
+const server = Bun.serve<{ ear?: Listener }>({
   hostname,
   port: Number(env.PORT ?? 8787),
   maxRequestBodySize: MAX_BODY,
   idleTimeout: 60,
-  async fetch(req) {
+  // Talk: sound comes in while somebody speaks, and their words go back as they are heard. No sound is kept.
+  websocket: {
+    maxPayloadLength: 64_000,
+    idleTimeout: 30,
+    open(ws) {
+      const began = Date.now(); let used = 0;
+      ws.data.ear = new Listener(env.GEMINI_LIVE_URL ?? LIVE, providers.gemini.key!, env.LISTEN_MODEL ?? "gemini-transcribe-live-1", transcribe(providers.gemini.url, providers.gemini.key!), (m) => ws.send(JSON.stringify(m)),
+        (n) => { used += n; spend(n).catch(() => {}); }, () => {
+        console.log(`${new Date().toISOString()} listen ${used} tokens ${Date.now() - began}ms`);
+        ws.close();
+      });
+    },
+    message(ws, m) { ws.data.ear?.take(m); },
+    close(ws) { ws.data.ear?.stop(); },
+  },
+  async fetch(req, server) {
     if (!authorised(req)) return fail(401, "Wrong relay token");
     const path = new URL(req.url).pathname;
+    if (path === "/listen") {
+      if (!providers.gemini.key) return fail(503, "gemini has no API key on the relay");
+      if (current().tokens >= CAP) return fail(429, "Relay daily token cap reached");
+      return server.upgrade(req, { data: {} }) ? undefined : fail(400, "This needs a WebSocket");
+    }
     if (path === "/health")
-      return Response.json({ ok: true, providers: Object.keys(providers).filter((p) => providers[p].key), usage: current(), cap: CAP, speech: speech.status });
+      return Response.json({ ok: true, providers: Object.keys(providers).filter((p) => providers[p].key), usage: current(), cap: CAP, speech: speech.status, listen: !!providers.gemini.key && current().tokens < CAP });
     if (path === "/speech" && req.method === "POST") {
       const { load } = await req.json().catch(() => ({})) as any;
       if (load) speech.load().catch(() => {}); else speech.unload(); // answers at once; /health tells when it is ready
@@ -152,10 +177,7 @@ const server = Bun.serve({
     if (gemini && res.ok) try { text = JSON.stringify(fromGemini(JSON.parse(text))); } catch { return fail(502, "Unreadable reply from gemini"); }
     let u: any = {};
     try { u = JSON.parse(text).usage ?? {}; } catch {}
-    const c = current();
-    c.calls++;
-    c.tokens += u.total_tokens ?? 0;
-    await Bun.write(USAGE, JSON.stringify(c));
+    await spend(u.total_tokens ?? 0);
     // Counts only. Screen content is never logged.
     console.log(`${new Date().toISOString()} ${name} ${res.status} in=${u.prompt_tokens ?? "?"} out=${u.completion_tokens ?? "?"} ${Date.now() - started}ms`);
     // An upstream 401 is the relay's problem, not the phone's token.

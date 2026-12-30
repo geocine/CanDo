@@ -251,7 +251,8 @@ class Llm(private val store: Store, private val net: android.net.ConnectivityMan
 
     private fun interpretNow(text: String, toChinese: Boolean, before: List<String>, only: Boolean = false): Pair<String, Reply> = best(patience, phone = if (only) null else ({ phoneTranslate(text, toChinese) })) {
         val (sent, kept) = TextLogic.hide(text)
-        val r = send(TALK_PROMPT, (if (before.isEmpty()) "" else "EARLIER\n${before.joinToString("\n") { TextLogic.mask(it) }}\n") + "INTO ${if (toChinese) "Simplified Chinese" else "English"}\n" + sent, 80 + sent.length * 3, json = false)
+        val r = send(TALK_PROMPT, (if (before.isEmpty()) "" else "EARLIER\n${before.joinToString("\n") { TextLogic.mask(it) }}\n") + // Without saying who speaks now, an answer in Chinese was mostly put into Chinese again. See relay/turns.eval.ts.
+            (if (toChinese) "Now the TRAVELLER says this. Put it INTO Simplified Chinese:\n" else "Now the LOCAL says this. Put it INTO English:\n") + sent, 80 + sent.length * 3, json = false)
         val out = kept.foldIndexed(r.text.trim()) { i, s, v -> s.replace("[#${i + 1}]", v) }
         if (out.isEmpty() || !TextLogic.whole(r.text, kept.size) || (if (toChinese) !TextLogic.hasHan(out) && out.count { it.isLetter() } > 5 else TextLogic.isChinese(out))) throw LlmError("The AI gave no usable translation.", false)
         out to r

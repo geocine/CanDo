@@ -386,4 +386,13 @@ class TextLogicTest {
         assertEquals(listOf("满族", "2", "%（", "第", "2", "名", "）"), TextLogic.pieces("满族2%（第2名）"))
         assertEquals(listOf("约", "2,180.0万", "人"), TextLogic.pieces("约2,180.0万人")); assertEquals("21.8M", TextLogic.rule("2,180.0万"))
     }
+
+    /** Gemini's two listeners: only a "not" or a number is worth asking about, not how something is written. */
+    @Test fun twoListeners() {
+        for ((a, b) in listOf("八点半关门" to "8:30关门", "一共128款，您扫这就行。" to "一共 128 款, 您扫这儿就行。", "地铁站在三号口。" to "地铁站在 3 号口。", "没有了，今天卖完了，你要不要看看别的？" to "没有了, 今天卖完了, 你要不要看看别的?",
+            "这个里面有花生, 你不能吃。" to "这个里面有花生，你不能吃", "Yes, but I can't eat peanuts." to "Yes, but I cannot eat peanuts.", "Can you give me a discount if I buy fifteen?" to "Can you give me a discount if I buy 15?"))
+            assertEquals(a + b, 1, TextLogic.choices(listOf(a, b)).size)
+        for ((a, b) in listOf("我想退款" to "我不想退款", "可以。" to "不可以。", "四十五块" to "十五块", "125元" to "12.5元", "五十五块" to "50", "I can eat pork." to "I can't eat pork.", "I am allergic. No pork." to "I am allergic."))
+            assertEquals(a + b, 2, TextLogic.choices(listOf(a, b)).size)
+    }
 }

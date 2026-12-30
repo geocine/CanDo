@@ -17,11 +17,21 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.ScrollView
 
-/** Speech to text on the phone. It only ever uses Android's on-device recogniser, so no sound leaves the phone. Main thread only. */
-class Ears(private val on: Activity) {
+/** Speech to text. Android's on-device recogniser, so no sound leaves the phone, unless [far] is given and the reader agreed that Gemini listens. Main thread only. */
+class Ears(private val on: Activity, private val far: Far? = null) {
     private var ear: SpeechRecognizer? = null
     private var turn = 0
     var listening = false; private set
+    private var away = false // [far] is the one listening
+    private var soon: (() -> Unit)? = null // the phone is about to take over; this gives up instead
+    /** Gemini will be the one listening. */
+    val online get() = far?.usable == true
+    /** How loud it is, 0 to 1. */
+    var level: (Float) -> Unit = {}
+    /** What was said so far is certain, though more may come. */
+    var settled: (String) -> Unit = {}
+    /** Something to tell the reader while listening goes on. */
+    var note: (String) -> Unit = {}
 
     val possible get() = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(on)
 
@@ -71,6 +81,21 @@ class Ears(private val on: Activity) {
             on.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
             done(emptyList(), "Allow the microphone, then press again."); return
         }
+        if (online) {
+            val id = ++turn; listening = true; away = true
+            far!!.listen(lang, if (lang == CHINESE) emptyList() else TRAVEL, { t, sure -> partial(t); if (sure && t.isNotEmpty()) settled(t) }, { level(it) }, ready) { o ->
+                if (id != turn) return@listen
+                listening = false; away = false
+                if (o.again) Lens.home.listens = false // until it is looked for again
+                if (o.again && possible) {
+                    listening = true; note((if (lang == CHINESE) "请再说一遍。 " else "") + "${o.wrong} The phone listens now. Say it again.")
+                    soon = { turn++; listening = false; done(emptyList(), o.wrong.orEmpty()) }
+                    Lens.main.postDelayed({ if (id == turn && listening) { soon = null; listening = false; listen(lang, partial, ready, done) } }, 200) // the microphone is let go first
+                } else if (o.wrong != null) done(emptyList(), o.wrong)
+                else (if (o.doubt) o.texts.distinct() else TextLogic.choices(o.texts)).let { t -> done(t, if (t.isEmpty()) QUIET else if (o.doubt) CUT else "") }
+            }
+            return
+        }
         val e = open() ?: run { done(emptyList(), "This phone cannot recognise speech offline. Type instead."); return }
         val id = ++turn
         listening = true
@@ -94,7 +119,7 @@ class Ears(private val on: Activity) {
             } }
             override fun onReadyForSpeech(p: Bundle?) { if (id == turn && listening) ready() }
             override fun onBeginningOfSpeech() = Unit
-            override fun onRmsChanged(v: Float) = Unit
+            override fun onRmsChanged(v: Float) { if (id == turn && listening) level((v / 10f).coerceIn(0f, 1f)) }
             override fun onBufferReceived(b: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
             override fun onEvent(t: Int, b: Bundle?) = Unit
@@ -103,9 +128,9 @@ class Ears(private val on: Activity) {
     }
 
     /** Finish now and use what was heard. */
-    fun stop() { if (listening) ear?.stopListening() }
+    fun stop() { val s = soon; soon = null; if (s != null) s() else if (listening) if (away) far?.stop() else ear?.stopListening() }
     /** Destroyed, not just cancelled: a recogniser that is still stopping refuses the next speaker as busy. */
-    fun cancel() { turn++; if (listening) { listening = false; ear?.destroy(); ear = null } }
+    fun cancel() { turn++; soon = null; if (listening) { listening = false; if (away) { away = false; far?.cancel() } else { ear?.destroy(); ear = null } } }
     fun close() { cancel(); ear?.destroy(); ear = null }
 
     companion object {

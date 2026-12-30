@@ -24,15 +24,22 @@ class Said(val mine: Boolean, val text: String, var other: String, var back: Str
     var wrong = "" // what Gemini found different from what was meant
 }
 
-/** Two people, one phone: each speaks their own language and hears the other's. Works without internet. */
+/** What Gemini made of a sentence, and what it found wrong with that. */
+private class Made(val other: String, val back: String?, val wrong: String)
+
+/**
+ * Two people, one phone: each speaks their own language and hears the other's. Works without internet.
+ * One thing at a time fills the page: the words being said, the reader's own words to look over, or the conversation.
+ */
 class TalkActivity : Activity() {
     private val ui by lazy { Ui(this) }
     private val speaker by lazy { Speaker(this) }
-    private val ears by lazy { Ears(this) }
+    private val ears by lazy { Ears(this, Far()) }
     private lateinit var rows: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var status: TextView
     private lateinit var get: Button
+    private lateinit var asks: View // may Gemini listen?
     private lateinit var me: Button
     private lateinit var them: Button
     private lateinit var auto: Button
@@ -40,24 +47,44 @@ class TalkActivity : Activity() {
     private val useAi get() = (Lens.store.talkAi || Lens.store.geminiOnly) && Lens.llm.usable
     /** Gemini alone, however long it takes. Without internet the phone does it, and the line says so. */
     private val gemini get() = Lens.store.geminiOnly && Lens.llm.online
-    private lateinit var type: EditText
     private val talk = mutableListOf<Said>() // in memory only
-    private var fixing: Said? = null // the line whose words are being corrected
     private val cards = mutableMapOf<Said, View>()
+    private var small: () -> Unit = {} // makes the newest line one of the old ones
     private var turns = false // hands-free: the other person's turn starts by itself
     private var shown = false
     private var turn = 0 // what an older turn started must not talk over a newer one
     private val awake by lazy { Awake(this) }
 
+    private lateinit var page: LinearLayout // the words, live or to be corrected
+    private lateinit var title: TextView
+    private lateinit var pulse: View
+    private lateinit var words: EditText
+    private lateinit var others: LinearLayout // what else it may have been
+    private lateinit var again: View
+    private var editing = false
+    private var kept = "" // written or said, but not sent yet
+    private var spoken = false // the words on the page were said by the reader, whatever they look like now
+    private var keptSpoken = false
+    private var start = "" // what was there before "Say more"
+    private var adding = false
+    private var fixing: Said? = null // the line whose words are being corrected
+    private val desk = java.util.concurrent.Executors.newFixedThreadPool(3)
+    private class Early(val who: Boolean, val text: String, val before: List<String>, val made: java.util.concurrent.Future<Made>)
+    private var early: Early? = null // translated while the reader still looks it over, or while the speaker may still go on
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        turns = Lens.store.turns
+        ears.settled = { ahead(mine, start + it) }
+        ears.note = { status.text = it }
+        ears.level = { pulse.scaleX = it.coerceAtLeast(.02f) }
         with(ui) {
             val head = column().apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }
             val book = icon(R.drawable.ic_people, "Phrases") { startActivity(Intent(this@TalkActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) }
-            auto = icon(R.drawable.ic_turns, "Take turns") { turns = !turns; paint(); status.text = if (turns) "Taking turns: after each translation, the other person's turn starts by itself." else "Taking turns is off." }
+            auto = icon(R.drawable.ic_turns, "Take turns") { turns = !turns; Lens.store.turns = turns; paint(); status.text = if (turns) "Taking turns: after each translation, the other person's turn starts by itself." else "Taking turns is off." }
             smart = icon(R.drawable.ic_spark, "Use AI") {
                 Lens.store.talkAi = !Lens.store.talkAi; paint()
-                status.text = if (Lens.store.talkAi) if (Lens.store.phoneOnly) "Better wording from the AI on this phone. Nothing is sent." else "AI is on: better wording. Each sentence and the two before it go to your AI, about 150 tokens." else "AI is off. Works offline. Nothing is sent."
+                status.text = if (Lens.store.talkAi) if (Lens.store.phoneOnly) "Better wording from the AI on this phone. Nothing is sent." else "AI is on: better wording. Each sentence and the two before it go to your AI, about 150 tokens." else "AI is off: the phone translates."
             }
             head.put(if (Lens.llm.usable) head("Talk", book, auto, smart) else head("Talk", book, auto))
             status = head.put(text("", 15f, Ui.MUTED).apply { minLines = 1; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, 10)
@@ -65,41 +92,59 @@ class TalkActivity : Activity() {
                 get.isEnabled = false
                 ears.download(Ears.CHINESE) { p -> if (isDestroyed) Unit else if (p.isEmpty()) check() else { status.text = p; get.isEnabled = !p.startsWith("Downloading") } }
             }).apply { visibility = View.GONE }
+            asks = head.put(card()).apply {
+                put(text("Let Gemini listen?", 18f, bold = true))
+                put(text("It hears both of you better, even in a noisy street. Your voices go through your home PC to Google, for about 1 cent a minute. Without internet, this phone listens.", 15f, Ui.MUTED), 6)
+                fun choose(who: Int) { Lens.store.hearing = who; asks.visibility = View.GONE; check() }
+                put(two(button("Use Gemini", Ui.ACCENT) { choose(Store.GEMINI) }, button("Only this phone") { choose(Store.HERE) }), 12)
+                visibility = View.GONE
+            }
             if (Lens.store.talkAi) head.put(brain(), 4)
             rows = column().apply { setPadding(dp(16), dp(8), dp(16), dp(16)) }
-            for ((res, words) in listOf(Pair(R.drawable.ic_mic, "Press I speak and talk in English. The phone says it in Chinese."),
-                Pair(R.drawable.ic_talk, "Hold it out and press 请说中文. You see and hear their answer in English."),
-                Pair(R.drawable.ic_edit, "Noise and accents make mistakes, so read what it heard. Tap a line to correct it.")))
+            for ((res, what) in listOf(Pair(R.drawable.ic_mic, "Press I speak and talk in English. Your words appear as you say them."),
+                Pair(R.drawable.ic_edit, "Correct them if needed, then press Send. The phone says it in Chinese."),
+                Pair(R.drawable.ic_talk, "Hold it out and press 请说中文. Their answer comes back in English at once.")))
                 rows.put(row(), 20).apply {
                     gravity = Gravity.TOP
                     addView(badge(res, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
-                    addView(text(words, 16f, Ui.MUTED), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
+                    addView(text(what, 16f, Ui.MUTED), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
                 }
             scroll = ScrollView(context()).apply { addView(rows) }
-            type = style(EditText(context())).apply {
-                hint = "Or type, in English or Chinese"
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                imeOptions = EditorInfo.IME_ACTION_SEND
+
+            page = column().apply { setPadding(dp(20), dp(12), dp(20), dp(12)); visibility = View.GONE }
+            title = page.put(text("", 16f, Ui.ACCENT, true))
+            pulse = View(context()).apply { background = box(Ui.ACCENT, 2); pivotX = 0f }
+            page.addView(pulse, LinearLayout.LayoutParams(-1, dp(4)).apply { topMargin = dp(10) })
+            words = EditText(context()).apply {
+                textSize = 30f * Lens.store.textScale; setTextColor(Ui.INK); setHintTextColor(Ui.MUTED); background = null; gravity = Gravity.TOP; setLineSpacing(0f, 1.12f)
+                setPadding(0, dp(12), 0, dp(12))
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                setHorizontallyScrolling(false); maxLines = 100 // wraps, and its Enter key still sends
                 addTextChangedListener(object : android.text.TextWatcher {
+                    private var had = false
                     override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
                     override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-                    override fun afterTextChanged(s: android.text.Editable?) { if (s.isNullOrEmpty()) fixing = null } // cleared: something new, not a correction
+                    override fun afterTextChanged(s: android.text.Editable?) { val has = !s.isNullOrBlank(); if (has != had) { had = has; if (editing) { if (!has) spoken = false; paint() } } }
                 })
-                setOnEditorActionListener { _, _, _ ->
-                    val t = text.toString().trim()
-                    if (t.isNotEmpty()) { val old = fixing; setText(""); hideKeys(); ears.cancel(); paint(); said(old?.mine ?: !TextLogic.isChinese(t), t, old) }
-                    true
-                }
+                setOnEditorActionListener { _, _, _ -> send(); true }
+                setOnClickListener { if (ears.listening && mine) { wants = true; ears.stop() } } // touched while speaking: finish, then correct
             }
-            me = button("", Ui.ACCENT) { listen(true) }.apply { minHeight = dp(84); textSize = 17f * Lens.store.textScale }
-            them = button("", Ui.CORAL) { listen(false) }.apply { minHeight = dp(84); textSize = 17f * Lens.store.textScale }
-            val bar = column().apply { setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Ui.PANEL) }
-            bar.put(type)
-            for (b in listOf(me, them)) b.setPadding(dp(4), dp(8), dp(4), dp(8))
-            bar.put(two(me, them), 10)
+            page.addView(words, LinearLayout.LayoutParams(-1, 0, 1f))
+            others = page.put(column(), 0)
+            again = page.put(two(pictured("Say again", R.drawable.ic_mic) { listen(true) }, pictured("Say more", R.drawable.ic_next) { listen(true, more = true) }), 8)
+
+            me = button("", Ui.ACCENT) { if (editing && words.text.isNotBlank()) send() else if (!editing && kept.isNotEmpty() && !(ears.listening && mine)) resume() else listen(true) }
+            them = button("", Ui.CORAL) { listen(false) }
+            val keys = icon(R.drawable.ic_edit, "Type") { quit(); if (!editing) { if (kept.isNotEmpty()) resume() else { spoken = false; edit("", "Type in English or Chinese") } }; keyboard() }
+            val bar = row().apply { setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(Ui.PANEL) }
+            for (b in listOf(me, them)) { b.minHeight = dp(92); b.textSize = 17f * Lens.store.textScale; b.setPadding(dp(4), dp(8), dp(4), dp(8)) }
+            bar.addView(me, LinearLayout.LayoutParams(0, -1, 1f))
+            bar.addView(keys.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(52), -1).apply { marginStart = dp(8); marginEnd = dp(8) })
+            bar.addView(them, LinearLayout.LayoutParams(0, -1, 1f))
             setContentView(LinearLayout(context()).apply {
                 orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(Ui.BACK)
-                addView(head); addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f)); addView(bar)
+                addView(head); addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f)); addView(page, LinearLayout.LayoutParams(-1, 0, 1f)); addView(bar)
             })
         }
         paint()
@@ -112,31 +157,40 @@ class TalkActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(code, p, r)
-        if (r.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED && shown && !ears.listening) listen(mine)
+        if (r.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED && shown && !ears.listening) listen(mine, adding)
     }
 
     private fun context(): Context = this
 
-    override fun onStart() { super.onStart(); Front.enter(); shown = true; awake.touch(); check() }
-    override fun onStop() { super.onStop(); Front.leave(); shown = false; turn++; awake.close(); ears.cancel(); speaker.hush(); paint() }
-    override fun onDestroy() { ears.close(); speaker.close(); super.onDestroy() }
+    override fun onStart() { super.onStart(); Front.enter(); shown = true; awake.touch(); check(); look() }
+    override fun onStop() { super.onStop(); Front.leave(); shown = false; turn++; awake.close(); quit(); speaker.hush() }
+    override fun onDestroy() { ears.close(); speaker.close(); desk.shutdownNow(); super.onDestroy() }
+    @Deprecated("Deprecated in Java") override fun onBackPressed() { if (page.visibility == View.VISIBLE) { if (fixing == null && (editing || mine)) park(); ears.cancel(); close() } else @Suppress("DEPRECATION") super.onBackPressed() }
 
-    private fun hideKeys() { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(type.windowToken, 0); type.clearFocus() }
+    private fun hideKeys() { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(words.windowToken, 0); words.clearFocus() }
+    private fun keyboard() { words.requestFocus(); words.setSelection(words.text.length); words.post { getSystemService(InputMethodManager::class.java).showSoftInput(words, 0) } }
+
+    /** Can the home PC pass speech on to Gemini right now? Asked before anybody speaks, so nobody waits for it. */
+    private fun look() {
+        if (!Lens.home.allowed || Lens.store.hearing == Store.HERE) return
+        Thread { val had = Lens.home.listens; Lens.home.look(); runOnUiThread { if (!isDestroyed) { asks.visibility = if (Lens.home.listens && Lens.store.hearing == 0 && page.visibility != View.VISIBLE) View.VISIBLE else View.GONE; if (had != Lens.home.listens && !editing) check() } } }.start()
+    }
 
     /** Asks both parts, then says one thing. */
     private fun check() {
         fun tell(have: List<String>?) = Lens.work.execute {
-            val words = Lens.isModelReady()
+            val ready = Lens.isModelReady()
             runOnUiThread {
                 if (isDestroyed || ears.listening) return@runOnUiThread
                 val zh = have != null && Ears.CHINESE in have
-                get.isEnabled = true; get.visibility = if (zh || !ears.possible) View.GONE else View.VISIBLE
+                get.isEnabled = true; get.visibility = if (zh || !ears.possible || page.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 status.text = when {
-                    !words -> "Offline translation is not installed. Download it on the first page, before you fly."
+                    !ready -> "Offline translation is not installed. Download it on the first page, before you fly."
+                    ears.online -> if (gemini) "Ready. Gemini listens, translates and checks." else "Ready. Gemini listens."
                     !ears.possible -> "This phone cannot recognise speech offline. Typing still works."
                     have == null -> "Android does not say whether Chinese speech is installed. Try it once in airplane mode."
                     !zh -> "Chinese speech is not on this phone yet. Download it before you fly."
-                    Lens.store.geminiOnly -> if (Lens.llm.online) "Ready. Gemini translates and checks every sentence. It takes a few seconds." else "${away()} The phone translates, less accurately."
+                    Lens.store.geminiOnly -> if (Lens.llm.online) "Ready. Gemini translates and checks every sentence." else "${away()} The phone translates, less accurately."
                     useAi -> "Ready. Uses AI when online, the phone when not."
                     else -> "Works offline. Nothing is sent."
                 }
@@ -150,38 +204,96 @@ class TalkActivity : Activity() {
     private var mine = true
     private fun paint() {
         val on = ears.listening
-        if (on && mine) { me.text = "Listening…\nTap to finish"; me.contentDescription = null } else ui.tall(me, "I speak", "English", R.drawable.ic_mic)
-        if (on && !mine) { them.text = "请说话，说完点这里\nTap to finish"; them.contentDescription = null } else ui.tall(them, "请说中文", "They speak", R.drawable.ic_mic)
+        if (on && mine) { me.text = "Listening…\nTap to finish"; me.contentDescription = null }
+        else if (editing && words.text.isNotBlank()) ui.tall(me, "Send", "Translate and say it", R.drawable.ic_sound)
+        else if (kept.isNotEmpty() && !editing) ui.tall(me, "Continue", "Not sent yet", R.drawable.ic_edit)
+        else ui.tall(me, "I speak", "English", R.drawable.ic_mic)
+        if (on && !mine) { them.text = "说完点这里\nTap to finish"; them.contentDescription = null } else ui.tall(them, "请说中文", "They speak", R.drawable.ic_mic)
         ui.paint(auto, if (turns) Ui.ACCENT else Ui.RAISED)
         smart.visibility = if (Lens.store.geminiOnly) View.GONE else View.VISIBLE // nothing to choose then
         ui.paint(smart, if (useAi) Ui.ACCENT else Ui.RAISED)
     }
 
-    private fun listen(who: Boolean) {
-        if (ears.listening) { if (who == mine) { ears.stop(); return } else ears.cancel() }
+    // ---- the words that fill the page --------------------------------------------------------------
+
+    private var wants = false // the keyboard, as soon as the words have settled
+    private fun open(edit: Boolean) {
+        editing = edit; page.visibility = View.VISIBLE; scroll.visibility = View.GONE; get.visibility = View.GONE; asks.visibility = View.GONE
+        pulse.visibility = if (edit) View.GONE else View.VISIBLE; pulse.scaleX = .02f
+        again.visibility = if (edit && fixing?.mine != false && (ears.possible || ears.online)) View.VISIBLE else View.GONE
+        others.removeAllViews()
+        words.isFocusable = edit; words.isFocusableInTouchMode = edit; words.isCursorVisible = edit; words.isLongClickable = edit
+    }
+
+    /** Back to the conversation. */
+    private fun close() { editing = false; fixing = null; wants = false; hideKeys(); words.setText(""); status.text = ""; page.visibility = View.GONE; scroll.visibility = View.VISIBLE; paint() }
+
+    /** The reader's words, to look over before anybody hears them. */
+    private fun edit(t: String, name: String, guesses: List<String> = emptyList()) {
+        words.setText(t); open(true); words.setSelection(words.text.length)
+        title.text = name; title.setTextColor(Ui.ACCENT); words.hint = "Type here"
+        for (g in guesses) others.apply { with(ui) { put(button("Or: $g") { words.setText(g); words.setSelection(words.text.length); others.removeAllViews() }, 8) } }
+        paint()
+        if (wants) { wants = false; keyboard() }
+    }
+    private fun resume() { quit(); if (!editing && kept.isNotEmpty()) { val t = kept; kept = ""; spoken = keptSpoken; edit(t, LOOK) } }
+    /** Puts the reader's words aside while somebody else speaks or another line is corrected. */
+    private fun park() { val t = words.text.toString().trim(); if (t.isNotEmpty()) { kept = t; keptSpoken = spoken } }
+
+    /** Whoever is speaking is cut off. What the reader has said so far stays, to be looked over. */
+    private fun quit() {
+        if (!ears.listening) { paint(); return }
+        ears.cancel()
+        val t = words.text.toString().trim()
+        if (mine && t.isNotEmpty()) edit(t, LOOK) else close()
+    }
+
+    private fun send() {
+        val t = words.text.toString().trim(); if (t.isEmpty()) return
+        val old = fixing; val who = old?.mine ?: (spoken || !TextLogic.isChinese(t)) // "Shanghai 上海" said by the reader is still the reader's
+        close(); said(who, t, old)
+    }
+
+    /** [more]: go on after what is there already. */
+    private fun listen(who: Boolean, more: Boolean = false) {
+        if (ears.listening) { if (who == mine) { ears.stop(); return }; ears.cancel(); if (mine && fixing == null) park() }
+        else if (editing && fixing == null && !who) park()
+        val same = who && fixing?.mine == true // the line being corrected, said again
+        val was = if (!who) "" else if (same || editing && fixing == null) words.text.toString().trim() else if (editing) "" else kept.also { kept = "" }
+        adding = more
+        start = if (more) "$was " else ""
+        if (!same) fixing = null
+        wants = false
         hideKeys(); speaker.hush(); turn++; awake.touch()
-        mine = who
-        status.text = if (who) "Speak English now" else "请说中文 (they speak now)"
-        ears.listen(if (who) Ears.english else Ears.CHINESE, { status.text = it }) { t, why ->
-            paint()
-            when (t.size) {
-                0 -> { status.text = why; if (why == Ears.QUIET) { turns = false; paint() } }
-                1 -> if (why.isEmpty()) said(who, t[0]) else which(who, t)
-                else -> which(who, t)
+        mine = who; early?.made?.cancel(true); early = null
+        status.text = if (!who && ears.online) "您的声音由 Google Gemini 转成文字 (Google Gemini listens)" else ""
+        words.setText(start.trim()); words.hint = "…"; open(false)
+        if (who) spoken = true
+        title.text = "…"; title.setTextColor(if (who) Ui.ACCENT else Ui.CORAL)
+        pulse.background = ui.box(if (who) Ui.ACCENT else Ui.CORAL, 2)
+        ears.listen(if (who) Ears.english else Ears.CHINESE, { if (ears.listening && mine == who) { if (early?.text != (start + it).trim()) others.removeAllViews(); words.setText(start + it); words.setSelection(words.text.length) } },
+            // Said only once the microphone is on, or the first word is lost.
+            { title.text = if (who) "Speak English now" else "请说中文 (they speak now)"; title.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) }) { t, why ->
+            when {
+                t.isEmpty() -> { if (who && was.isNotEmpty()) edit(was, LOOK) else close(); status.text = why; if (!who && "Download it" in why) get.visibility = View.VISIBLE; if (why == Ears.QUIET) turns = false; paint() }
+                who -> { edit(start + t[0], if (why.isEmpty()) LOOK else "Check it: the end may be missing", t.drop(1).map { start + it }); ahead(true, start + t[0]) }
+                t.size == 1 && why.isEmpty() -> { close(); said(false, t[0]) }
+                else -> { close(); which(t) }
             }
+            if (!ears.online) look() // it may be back for the next sentence
         }
         paint()
     }
 
-    /** The guesses disagree on a "not" or a number, so a person decides before anything is translated. */
-    private fun which(who: Boolean, guesses: List<String>) = with(ui) {
+    /** The guesses disagree on a "not" or a number, or the end is missing, so the speaker decides before anything is translated. */
+    private fun which(guesses: List<String>) = with(ui) {
         status.text = ""
         begin()
         lateinit var box: LinearLayout
         box = rows.put(card(), 12).apply {
-            put(text(if (guesses.size == 1) (if (who) "Is this right?" else "这句对吗？ (Is this right?)") else if (who) "Which did you say?" else "您说的是哪一句？ (Which did they say?)", 16f, Ui.WARN, true))
-            guesses.forEach { g -> put(button(g) { rows.removeView(box); said(who, g) }, 10) }
-            put(button(if (who) "No, say it again" else "不对，再说一遍 (No, again)") { rows.removeView(box); listen(who) }, 10)
+            put(text(if (guesses.size == 1) "这句对吗？ (Is this right?)" else "您说的是哪一句？ (Which did they say?)", 16f, Ui.WARN, true))
+            guesses.forEach { g -> put(button(g) { rows.removeView(box); said(false, g) }, 10) }
+            put(button("不对，再说一遍 (No, again)") { rows.removeView(box); listen(false) }, 10)
         }
         toEnd()
     }
@@ -189,7 +301,34 @@ class TalkActivity : Activity() {
     private fun begin() { if (intro) { intro = false; rows.removeAllViews() } }
     private fun toEnd() { scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
 
+    // ---- translating -------------------------------------------------------------------------------
+
     private fun earlier(all: List<Said>) = all.takeLast(2).map { (if (it.mine) "TRAVELLER: " else "LOCAL: ") + it.text }
+
+    /** Gemini alone. The reader's own words are also checked, as nobody here can read the Chinese. Blocking. */
+    private fun make(who: Boolean, t: String, before: List<String>): Made {
+        val other = Lens.llm.interpret(t, who, before, only = true).first
+        if (!who) return Made(other, null, "")
+        val c = runCatching { Lens.llm.check(t, other).first }.getOrNull()
+        return Made(other, c?.back, if (c == null) "Gemini could not check this one" else c.wrong)
+    }
+
+    /** Starts while the reader is still looking, so that Send speaks at once. Only what has been said, not every change to it. */
+    private fun ahead(who: Boolean, t: String) {
+        val s = t.trim()
+        if (early?.let { it.who == who && it.text == s } == true) return
+        early?.made?.cancel(true); early = null
+        if (!gemini || who == TextLogic.isChinese(s) || TextLogic.phrase(s, Lens.phrases) != null) return
+        val before = earlier(talk)
+        val made = java.util.concurrent.FutureTask { make(who, s, before) }
+        val mine = Early(who, s, before, made); early = mine
+        desk.execute {
+            made.run()
+            // The answer is there before the speaker is known to be done, so show it at once.
+            val m = if (who || made.isCancelled) null else runCatching { made.get() }.getOrNull()
+            if (m != null) runOnUiThread { if (early === mine && ears.listening && !this.mine && words.text.toString().trim() == s) { others.removeAllViews(); with(ui) { others.put(text(m.other, 26f, Ui.ACCENT)) } } }
+        }
+    }
 
     /** [old] is the line this corrects. [phone]: the reader chose the phone's translation for it. */
     private fun said(who: Boolean, t: String, old: Said? = null, phone: Boolean = false) {
@@ -199,6 +338,10 @@ class TalkActivity : Activity() {
         val id = ++turn
         val before = earlier(if (old == null) talk else talk.takeWhile { it !== old })
         val by = if (known || !Lens.store.geminiOnly) "" else if (phone) "Phone translation, less accurate" else "${away()} Phone translation, less accurate"
+        // Its place, so that a later sentence that is translated sooner stays below it.
+        begin()
+        val line = Said(who, t, "").also { it.by = by }; talk += line
+        val spot = View(this); rows.addView(spot, 0, 0)
         val useAi = useAi && !phone
         if (useAi && !known) Lens.llm.wake() // for the sentences after this one
         val ask = if (useAi && !known && (Lens.llm.quick || Lens.llm.remembers(t, who, before))) Lens.net.submit(java.util.concurrent.Callable { Lens.llm.interpret(t, who, before).first }) else null
@@ -209,19 +352,18 @@ class TalkActivity : Activity() {
             val r = if (smart != null) Result.success(smart to false) else runCatching { Lens.interpret(t, who) }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
+                val at = rows.indexOfChild(spot); rows.removeView(spot)
                 r.fold({ (other, readyMade) ->
                     if (id == turn) status.text = if (ask != null && smart == null) "No AI answer in time. The simple translator did this one." else ""
-                    val line = Said(who, t, other).also { it.by = by }
-                    begin()
-                    if (old != null) { talk -= old; cards.remove(old)?.let(rows::removeView) }
-                    talk += line
+                    line.other = other
                     Lens.trip.note("Talk", t, (if (who) "Me: " else "They: ") + "$t = $other", join = true)
-                    val means = card(line, smart != null)
+                    val means = card(line, smart != null, at)
+                    if (old != null) { talk -= old; cards.remove(old)?.let(rows::removeView) }
                     // A wrong price or a lost "not" is worse said aloud than read: the reader decides.
                     if (sound(line)) { if (shown && id == turn) speaker.say(other, who) { next(line, id) } }
                     else if (id == turn) status.text = "Check this one first, then press the speaker."
                     if (who && !readyMade) Lens.work.execute { line.back = Lens.readBack(other); runOnUiThread { if (!isDestroyed && line.other == other) means() } }
-                }, { status.text = "Could not translate. Is the offline translation installed? See the first page." })
+                }, { talk -= line; status.text = "Could not translate. Is the offline translation installed? See the first page." })
             }
         }
     }
@@ -230,33 +372,28 @@ class TalkActivity : Activity() {
     private fun online(who: Boolean, t: String, old: Said?) = with(ui) {
         val id = ++turn
         val before = earlier(if (old == null) talk else talk.takeWhile { it !== old })
-        begin()
+        begin(); small(); small = {}
         val line = Said(who, t, ""); talk += line // now, so that what is said next is understood with it
-        status.text = "Asking Gemini…"
+        val ready = early?.takeIf { it.who == who && it.text == t && it.before == before }?.made; if (ready == null) early?.made?.cancel(true); early = null
         val box = rows.put(card(), 12).apply {
-            if (!who) background = box(Ui.RAISED, 20)
-            put(text((if (who) "You: " else "They: ") + t, 15f, Ui.MUTED)); put(text("…", 24f), 6)
+            put(text(label(who, false), 14f, Ui.DARK, true)); put(text("…", 32f, Ui.DARK), 4); put(text(t, 16f, Ui.DARK), 6)
         }
+        side(box, who, false)
         toEnd()
-        Lens.net.execute {
-            val r = runCatching { Lens.llm.interpret(t, who, before, only = true).first }
-            val zh = r.getOrNull()
-            if (who && zh != null) {
-                runOnUiThread { if (!isDestroyed && id == turn) status.text = "Checking what they will understand…" }
-                val c = runCatching { Lens.llm.check(t, zh).first }.getOrNull()
-                line.back = c?.back; line.wrong = c?.wrong ?: "Gemini could not check this one"
-            }
+        desk.execute {
+            // Prepared early and failed: asked once more, now that somebody waits for it.
+            val r = runCatching { ready?.let { runCatching { it.get() }.getOrNull() } ?: make(who, t, before) }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                rows.removeView(box)
-                r.fold({ other ->
-                    line.other = other; line.by = "Gemini"
+                val at = rows.indexOfChild(box); rows.removeView(box)
+                r.fold({ m ->
+                    line.other = m.other; line.back = m.back; line.wrong = m.wrong; line.by = "Gemini"
+                    Lens.trip.note("Talk", t, (if (who) "Me: " else "They: ") + "$t = ${m.other}", join = true)
+                    card(line, true, at)
                     if (old != null) { talk -= old; cards.remove(old)?.let(rows::removeView) }
-                    Lens.trip.note("Talk", t, (if (who) "Me: " else "They: ") + "$t = $other", join = true)
-                    card(line, true)
                     if (!sound(line)) { if (id == turn) status.text = "Check this one first, then press the speaker." }
-                    else if (id == turn) { status.text = ""; if (shown) speaker.say(other, who) { next(line, id) } }
-                }, { e -> talk -= line; if (id == turn) status.text = ""; failed(who, t, old, e.message) })
+                    else if (id == turn && shown) speaker.say(m.other, who) { next(line, id) }
+                }, { e -> talk -= line; failed(who, t, old, e.message) })
             }
         }
     }
@@ -276,38 +413,59 @@ class TalkActivity : Activity() {
     private fun sound(l: Said) = l.wrong.isEmpty() && TextLogic.sameFigures(l.text, l.other) && TextLogic.sameNot(l.text, l.other)
 
     /** Hands-free: once it has been said, the other person's turn. */
-    private fun next(line: Said, id: Int) { if (turns && shown && id == turn && line === talk.lastOrNull()) listen(!line.mine) }
+    private fun next(line: Said, id: Int) { if (turns && shown && id == turn && !editing && line === talk.lastOrNull()) { if (!line.mine && kept.isNotEmpty()) resume() else listen(!line.mine) } }
+
+    /** Whose message it is, seen at a glance: under the button of whoever spoke, and in its colour. The newest one is filled with it. */
+    private fun side(card: View, who: Boolean, old: Boolean, safe: Boolean = true) {
+        val own = if (who) Ui.ACCENT else Ui.CORAL
+        card.background = if (!safe) ui.box(Ui.PANEL, 20, Ui.WARN) else if (old) ui.box(Ui.PANEL, 20, Ui.LINE) else ui.box(own, 20)
+        card.layoutParams = (card.layoutParams as LinearLayout.LayoutParams).apply { marginStart = if (who) 0 else ui.dp(40); marginEnd = if (who) ui.dp(40) else 0 }
+    }
+    private fun label(who: Boolean, old: Boolean) = if (who) if (old) "You" else "请看  ·  Show them" else if (old) "They" else "For you"
 
     /** Returns what to call when the read-back text is known. */
-    private fun card(line: Said, byAi: Boolean = false): () -> Unit = with(ui) {
+    private fun card(line: Said, byAi: Boolean = false, at: Int = -1): () -> Unit = with(ui) {
         lateinit var show: () -> Unit
         var by: TextView? = null
+        var old = line !== talk.lastOrNull() // only the newest line is large and has buttons, even when an earlier answer comes later
+        if (!old) small()
         rows.put(card(), 12).apply {
             cards[line] = this
-            if (!line.mine) background = box(Ui.RAISED, 20)
-            put(text((if (line.mine) "You: " else "They: ") + line.text, 15f, Ui.MUTED).apply {
+            val self = this
+            val name = put(text("", 14f, bold = true))
+            val big = put(text(line.other), 4) // the Chinese is held out to somebody
+            val from = put(text(line.text, 16f), 6).apply {
                 // Fix a word that was misheard without saying it all again.
-                contentDescription = "$text. Tap to correct it."
-                setOnClickListener { type.setText(line.text); fixing = line; type.setSelection(line.text.length); type.requestFocus(); getSystemService(InputMethodManager::class.java).showSoftInput(type, 0) }
-            })
-            val big = put(text(line.other, if (line.mine) 28f else 24f), 6) // the Chinese is held out to somebody
-            val figures = put(text("⚠  The numbers may be wrong. Check: ${line.text}", 15f, Ui.WARN, true), 6)
-            val back = put(text("", 14f, Ui.MUTED), 6)
+                contentDescription = "${if (line.mine) "You said" else "They said"}: $text. Tap to correct it."
+                setOnClickListener { quit(); if (editing && fixing == null) park(); fixing = line; edit(line.text, "Correct it, then Send"); keyboard() }
+            }
+            val figures = put(text("", 15f, Ui.WARN, true), 6)
+            val back = put(text("", 15f, Ui.MUTED), 6)
             if (line.by.isNotEmpty()) put(text(line.by, 14f, Ui.MUTED), 6).apply { by = this }
-            fun means() { back.text = line.back?.let { if (line.by == "Gemini") "They will understand: $it" else "Rough check: $it" }; by?.text = line.by; back.visibility = if (line.back == null) View.GONE else View.VISIBLE
-                figures.text = if (line.wrong.isNotEmpty()) "⚠  ${line.wrong}. Check: ${line.text}" else (if (TextLogic.sameFigures(line.text, line.other)) "⚠  A “not” may be lost or added" else "⚠  The numbers may be wrong") + ". Check: ${line.text}"
+            val tools = put(LinearLayout(context), 12)
+            fun means() { back.text = line.back?.let { if (line.by == "Gemini") "They will understand: $it" else "Rough check: $it" }; by?.text = line.by; back.visibility = if (line.back == null || old) View.GONE else View.VISIBLE
+                by?.visibility = if (old || line.by == "Gemini") View.GONE else View.VISIBLE; tools.visibility = if (old) View.GONE else View.VISIBLE
+                val safe = sound(line); val dark = !old && safe // a filled card says "show it", so a doubtful one is not filled
+                side(self, line.mine, old, safe); name.text = if (safe) label(line.mine, old) else if (line.mine) "Check before you show it" else "This may be wrong"; name.setTextColor(if (!safe) Ui.WARN else if (!old) Ui.DARK else if (line.mine) Ui.ACCENT else Ui.CORAL)
+                big.setTextColor(if (dark) Ui.DARK else Ui.INK); for (t in listOfNotNull(from, back, by)) t.setTextColor(if (dark) Ui.DARK else Ui.MUTED)
+                big.textSize = (if (old) 18f else 32f) * Lens.store.textScale
+                figures.text = if (line.wrong.isNotEmpty()) "⚠  ${line.wrong.trimEnd('.')}. Check: ${line.text}" else (if (TextLogic.sameFigures(line.text, line.other)) "⚠  A “not” may be lost or added" else "⚠  The numbers may be wrong") + ". Check: ${line.text}"
                 figures.visibility = if (sound(line)) View.GONE else View.VISIBLE }
             show = ::means
             means()
-            put(LinearLayout(context), 12).apply {
+            fun shrink() { old = true; means() }
+            if (!old) small = ::shrink
+            if (at >= 0) { rows.removeView(self); rows.addView(self, at) }
+            big.setOnClickListener { if (old) { small(); old = false; small = ::shrink; means() } }
+            tools.apply {
                 fun add(b: Button) = addView(b.apply { setPadding(dp(4), 0, dp(4), 0) }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (childCount > 0) marginStart = dp(8) })
-                add(icon(R.drawable.ic_sound, "Say again") { ears.cancel(); paint(); val id = turn; speaker.say(line.other, line.mine) { next(line, id) } })
-                if (line.mine) add(icon(R.drawable.ic_big, "Show big") { Big.open(this@TalkActivity, line.other, line.text) })
+                add(icon(R.drawable.ic_sound, "Say again") { quit(); val id = turn; speaker.say(line.other, line.mine) { next(line, id) } })
+                if (line.mine) add(icon(R.drawable.ic_big, "Show big") { if (sound(line)) Big.open(this@TalkActivity, line.other, line.text) else Big.open(this@TalkActivity, line.other, "⚠  This may be wrong. Check: ${line.text}", say = false) })
                 if (Lens.llm.usable && !byAi && (line.by.isEmpty() || Lens.store.geminiOnly)) {
                     val name = if (Lens.store.geminiOnly) "Ask Gemini" else "Ask AI"
                     lateinit var better: Button
                     better = button(name) {
-                        if (gemini) { said(line.mine, line.text, line); return@button }
+                        if (gemini) { better.isEnabled = false; said(line.mine, line.text, line); return@button }
                         val id = turn
                         better.isEnabled = false; better.text = "Asking…"; status.text = if (Lens.llm.ready) "Sends this sentence and the two before it." else "Asking the AI on this phone. Nothing is sent."
                         val before = earlier(talk.takeWhile { it !== line })
@@ -327,9 +485,11 @@ class TalkActivity : Activity() {
                 }
             }
         }
-        toEnd()
+        if (!old) toEnd()
         show
     }
+
+    private companion object { const val LOOK = "Is this right? Tap the words to correct them." }
 }
 
 /** Ready-made sentences and emergency numbers. The Chinese is written out in advance, so nothing here depends on a translation. */
@@ -420,13 +580,14 @@ class Big : Activity() {
             page.put(button("Close") { finish() }, 10)
             setContentView(page)
         }
-        if (s == null) speaker.say(zh, true)
+        if (s == null && intent.getBooleanExtra("say", true)) speaker.say(zh, true)
     }
     override fun onStart() { super.onStart(); Front.enter() }
     override fun onStop() { super.onStop(); Front.leave(); speaker.hush(); awake.close() }
     override fun onDestroy() { speaker.close(); super.onDestroy() }
 
     companion object {
-        fun open(from: Activity, zh: String, en: String) = from.startActivity(Intent(from, Big::class.java).putExtra("zh", zh).putExtra("en", en))
+        /** [say]: at once, too. Not for a sentence that may be wrong. */
+        fun open(from: Activity, zh: String, en: String, say: Boolean = true) = from.startActivity(Intent(from, Big::class.java).putExtra("zh", zh).putExtra("en", en).putExtra("say", say))
     }
 }

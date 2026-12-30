@@ -72,7 +72,7 @@ class Ui(private val ctx: Context) {
 
     /** The top of every page: the way back, its name, and a few pictures to press. */
     fun head(name: String, vararg tools: Button) = row().apply {
-        addView(icon(R.drawable.ic_back, "Back") { (ctx as android.app.Activity).finish() }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        addView(icon(R.drawable.ic_back, "Back") { @Suppress("DEPRECATION") (ctx as android.app.Activity).onBackPressed() }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         addView(text(name, 24f, bold = true).apply { if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
         tools.forEach { addView(it.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) }) }
     }

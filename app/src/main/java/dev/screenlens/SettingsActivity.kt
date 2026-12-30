@@ -122,6 +122,8 @@ class SettingsActivity : Activity() {
                     LensService.instance?.forget(); Lens.scribe.kick()
                 } }, 8)
                 put(said.apply { visibility = View.GONE }, 4)
+                put(choice(CheckBox(context), "Gemini listens in Talk").apply { isChecked = st.hearing == Store.GEMINI; setOnCheckedChangeListener { _, on -> st.hearing = if (on) Store.GEMINI else Store.HERE } }, 8)
+                put(text("It writes down what both of you say, better than this phone in noise. Voices go through your home PC to Google, for about 1 cent a minute. Without internet, this phone listens.", 14f, Ui.MUTED), 4)
             }
 
             page.put(card(), 12).apply {

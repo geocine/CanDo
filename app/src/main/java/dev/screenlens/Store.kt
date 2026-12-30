@@ -48,6 +48,10 @@ class Store(ctx: Context) {
     /** Multiplies every text size in the app and the labels. */
     var textScale: Float get() = prefs.getFloat("size", 1f); set(v) = prefs.edit().putFloat("size", v).apply()
     var talkAi: Boolean get() = prefs.getBoolean("natural", true); set(v) = prefs.edit().putBoolean("natural", v).apply()
+    /** Who listens in Talk: not asked yet, Gemini, or only this phone. */
+    var hearing: Int get() = prefs.getInt("hearing", 0); set(v) = prefs.edit().putInt("hearing", v).apply()
+    /** In Talk, the other person's turn starts by itself. */
+    var turns: Boolean get() = prefs.getBoolean("turns", false); set(v) = prefs.edit().putBoolean("turns", v).apply()
     var trip: Boolean get() = prefs.getBoolean("trip", false); set(v) = prefs.edit().putBoolean("trip", v).apply()
     /** Trip notes keep where they were made. */
     var pins: Boolean get() = prefs.getBoolean("pins", false); set(v) = prefs.edit().putBoolean("pins", v).apply()
@@ -100,7 +104,8 @@ class Store(ctx: Context) {
             java.io.File(path).length() / 1024
     }
 
-    companion object { const val PHONE = 0; const val AI = 1; const val FIXED = 2 }
+    companion object { const val GEMINI = 1; const val HERE = 2 // who listens
+        const val PHONE = 0; const val AI = 1; const val FIXED = 2 }
 
     private fun today() = LocalDate.now().toString()
 

@@ -6,7 +6,7 @@ const cases = ["I'm good, thanks, I'm full", "Can you give me a hand with this b
   "Do you take cards? My Alipay is not going through", "Keep the change", "That's too much, what's your best price?", "I'm running late, can you step on it?", "I don't want the room next to the elevator", "Can I get this to go?", "I can't come before 8:30, sorry"];
 await Promise.all(cases.map(async (say) => {
   const r = await fetch(`${process.env.RELAY}/chat`, { method: "POST", headers: { authorization: `Bearer ${process.env.RELAY_TOKEN}`, "x-provider": process.env.PROVIDER ?? "deepseek" },
-    body: JSON.stringify({ max_tokens: 200, messages: [{ role: "system", content: system }, { role: "user", content: `INTO Simplified Chinese\n${say}` }] }) });
+    body: JSON.stringify({ max_tokens: 200, messages: [{ role: "system", content: system }, { role: "user", content: `Now the TRAVELLER says this. Put it INTO Simplified Chinese:\n${say}` }] }) });
   const j: any = await r.json();
   console.log(`${say}\n   ${j.choices?.[0].message.content ?? JSON.stringify(j)}  (${j.usage?.total_tokens})`);
 }));
