@@ -171,12 +171,18 @@ class MoneyActivity : Activity() {
             setContentView(ScrollView(this@MoneyActivity).apply { fitsSystemWindows = true; setBackgroundColor(Ui.BACK); addView(page) })
         }
         set(ownBox, Lens.money.typed?.toPlainString().orEmpty())
-        set(if (fromMine) mine else yuan, first); fill()
+        set(if (fromMine) mine else yuan, first); fill(); ready(if (fromMine) mine else yuan)
     }
 
     override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putBoolean("mine", fromMine); o.putString("typed", (if (fromMine) mine else yuan).text.toString()) }
     override fun onStart() { super.onStart(); Front.enter(); Lens.money.changed = newer; fill() }
     override fun onStop() { super.onStop(); Front.leave(); if (Lens.money.changed === newer) Lens.money.changed = null } // the first page may be listening by now
+
+    /** Opened again from the bubble while it was still there: that is a new price. */
+    override fun onRestart() { super.onRestart(); ready(yuan) }
+
+    /** The keyboard is up and the first digit replaces what stands there. */
+    private fun ready(e: EditText) { e.requestFocus(); e.selectAll() }
 
     private fun number(name: String, edited: () -> Unit) = ui.style(EditText(this)).apply {
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL; imeOptions = EditorInfo.IME_ACTION_DONE

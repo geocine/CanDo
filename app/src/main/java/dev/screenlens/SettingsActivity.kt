@@ -49,6 +49,10 @@ class SettingsActivity : Activity() {
     private lateinit var space: TextView
     private lateinit var clear: Button
 
+    private fun appsList() {
+        for (a in listOf(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS, Settings.ACTION_APPLICATION_SETTINGS, Settings.ACTION_SETTINGS)) if (runCatching { startActivity(Intent(a)) }.isSuccess) return
+    }
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         val st = Lens.store
@@ -65,8 +69,10 @@ class SettingsActivity : Activity() {
                 battery = put(text(""), 4)
                 turnOn = put(button("Turn on the bubble", Ui.ACCENT) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, 16)
                 greyedOut = put(column().apply {
-                    put(text("Switch greyed out? Open App info, tap ⋮, then Allow restricted settings.", 14f, Ui.MUTED))
-                    put(button("Open App info") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) })
+                    put(text("Is CanDo greyed out there?", 15f, bold = true))
+                    // Android adds "Allow restricted settings" only after the greyed-out app was pressed, and Samsung leaves it out when App info is opened directly.
+                    put(text("1. Tap the greyed-out CanDo once and close the message.\n2. Come back here and open the apps list.\n3. Choose CanDo, tap ⋮ at the top, then Allow restricted settings.\n4. Come back and turn on the bubble.", 15f, Ui.MUTED), 6)
+                    put(button("Open the apps list") { appsList() }, 12)
                 })
                 keepRunning = put(button("Allow it to keep running", Ui.ACCENT) {
                     @Suppress("BatteryLife") startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
@@ -88,8 +94,10 @@ class SettingsActivity : Activity() {
                     val was = st.wheel; st.wheel = WheelLogic.toggle(was, a); paintAll()
                     if (st.wheel == was) android.widget.Toast.makeText(context, if (a in was) "Keep at least one." else "That is ${WheelLogic.MOST} already. Take one out first.", android.widget.Toast.LENGTH_SHORT).show()
                 }
-                for ((i, two) in Act.entries.chunked(2).withIndex()) put(two(two[0].let { a -> pictured(a.what, a.icon) { press(a) }.also { all[a] = it } },
-                    two[1].let { a -> pictured(a.what, a.icon) { press(a) }.also { all[a] = it } }), if (i == 0) 12 else 8)
+                for ((i, pair) in Act.entries.chunked(2).withIndex()) {
+                    val b = pair.map { a -> pictured(a.what, a.icon) { press(a) }.also { all[a] = it } }
+                    put(if (b.size == 2) two(b[0], b[1]) else b[0], if (i == 0) 12 else 8)
+                }
                 paintAll()
                 if (s == null && intent.getBooleanExtra("wheel", false)) post { (page.parent as ScrollView).scrollTo(0, top - dp(24)) }
             }

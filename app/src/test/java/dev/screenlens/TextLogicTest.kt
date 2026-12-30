@@ -200,13 +200,15 @@ class TextLogicTest {
             line(8, "以上是打招呼的内容", 370, 800, 710, 840),
             line(9, "我的电话13812345678", 60, 900, 600, 950), line(10, "Message", 100, 2230, 300, 2280))
         assertEquals(listOf("THEM: 明天晚上有空吗？我想请你吃火锅", "ME: 有空，不过我七点以后才能到，可以吗", "NOTE: 以上是打招呼的内容", "THEM: 我的电话[hidden]"), TextLogic.conversation(l, 1080, 2340))
+        val m = TextLogic.messages(l, 1080, 2340)[0]; assertEquals(listOf(60, 400, 760, 512, 50), listOf(m.left, m.top, m.right, m.bottom, m.row)); assertEquals(Side.THEM, m.side)
+        assertEquals(mapOf(1 to "Free tomorrow?"), TextLogic.decodeDrafts("T|1|Free tomorrow?\nT|9|x\nT|2|My number is [hidden]\nT|x|y", emptyList(), listOf("THEM: 明天有空吗", "THEM: 我的电话[hidden]")).chat)
     }
 
     @Test fun repliesKeepPrivateNumbersOnThePhone() {
         val (sent, kept) = TextLogic.hide("Call me on 13812345678 at 7")
         assertEquals("Call me on [#1] at 7", sent)
         val d = TextLogic.decodeDrafts("S|Can I call you?\nR|七点打我电话[#1]吧|Call me on [#1] at 7\nR|打[#2]|x\nR|七点打我电话[#1]吧|same\nnoise", kept)
-        assertEquals("Can I call you?", d.said); assertNull(d.warning)
+        assertEquals("Can I call you?", d.said); assertNull(d.warning); assertNull(TextLogic.decodeDrafts("W|none.", kept).warning); assertEquals("Do not pay", TextLogic.decodeDrafts("W|Do not pay", kept).warning)
         assertEquals(listOf(Draft("七点打我电话13812345678吧", "Call me on 13812345678 at 7")), d.replies)
         assertTrue(TextLogic.traditional(listOf("THEM: 房間還在打掃"))); assertFalse(TextLogic.traditional(listOf("THEM: 房间还在打扫", "ME: 謝謝，這個")))
         // Their words are never offered as your reply.

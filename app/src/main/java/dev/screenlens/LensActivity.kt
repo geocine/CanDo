@@ -201,10 +201,9 @@ class LensActivity : Activity() {
 
     private fun reply() {
         val s = shot ?: return
-        Chat.lines = TextLogic.conversation(lines, s.bitmap.width, s.bitmap.height)
+        Chat.shot = s; Chat.read = lines
         val about = view.selected.takeUnless { TextLogic.isMine(it, s.bitmap.width) }.orEmpty() // nobody answers their own message
         Chat.about = about.joinToString(" ") { it.text }
-        Chat.aboutEnglish = about.joinToString(" ") { it.english ?: it.text }
         startActivity(Intent(this, ReplyActivity::class.java))
     }
 
@@ -513,7 +512,12 @@ class LensView(ctx: Context, private val onSelect: () -> Unit) : View(ctx) {
         fit()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = fit()
+    /** Stays in sight at the lower edge, also when the keyboard takes half of the room. */
+    var follow: Line? = null; set(v) { field = v; placed = false; fit() }
+
+    fun pick(l: Line?) { selected = listOfNotNull(l); invalidate() }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { if (follow != null) placed = false; fit() }
 
     private fun fit() {
         val b = bitmap ?: return
@@ -523,6 +527,7 @@ class LensView(ctx: Context, private val onSelect: () -> Unit) : View(ctx) {
             placed = true
             start = (width / RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()).also { base.mapRect(it) }.width()).coerceIn(1f, 16f) // a scrolling screenshot is very tall
             zoom.setScale(start, start)
+            follow?.let { limit(); zoom.postTranslate(0f, height - 28 * d - box(it).bottom) }
         }
         limit()
     }

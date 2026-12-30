@@ -33,12 +33,13 @@ enum class Act(val id: String, val label: String, val what: String, val icon: In
     MONEY("money", "Money", "Money", R.drawable.ic_money),
     TRIP("trip", "Trip", "My trip", R.drawable.ic_trip),
     HELP("help", "Emergency", "Emergency", R.drawable.ic_help),
+    SETTINGS("settings", "Settings", "Settings", R.drawable.ic_settings),
 }
 
 /** Where the choices stand and which one is meant. Nothing here needs Android. */
 object WheelLogic {
     const val MOST = 6
-    val FIRST = listOf(Act.TALK, Act.REPLY, Act.CAMERA, Act.SHOT, Act.LIVE)
+    val FIRST = listOf(Act.TALK, Act.REPLY, Act.CAMERA, Act.SHOT, Act.LIVE, Act.SETTINGS)
 
     /** Never empty: a hold that does nothing looks broken. */
     fun read(s: String) = s.split(',').mapNotNull { id -> Act.entries.firstOrNull { it.id == id } }.distinct().take(MOST).ifEmpty { FIRST }

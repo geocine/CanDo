@@ -522,7 +522,7 @@ class LensService : AccessibilityService() {
     }
 
     private fun act(a: Act) {
-        fun go(c: Class<*>, part: String? = null) = startActivity(Intent(this, c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (c == PhrasesActivity::class.java) { addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK); putExtra("part", part) } })
+        fun go(c: Class<*>, part: String? = null) = startActivity(Intent(this, c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (c == PhrasesActivity::class.java || c == SettingsActivity::class.java) { addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK); putExtra("part", part) } })
         when (a) {
             Act.LIVE -> { setLive(!live); toast(if (live) "Live labels on. Hold the bubble to stop." else "Live labels off") }
             Act.REPLY -> capture(reply = true)
@@ -536,6 +536,7 @@ class LensService : AccessibilityService() {
             Act.MONEY -> go(MoneyActivity::class.java)
             Act.TRIP -> go(TripActivity::class.java)
             Act.HELP -> go(PhrasesActivity::class.java)
+            Act.SETTINGS -> go(SettingsActivity::class.java)
         }
     }
 

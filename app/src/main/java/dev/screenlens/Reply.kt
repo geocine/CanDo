@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
@@ -18,12 +20,12 @@ import android.widget.Toast
 
 /** The chat behind the reply page. In memory only. */
 object Chat {
-    var lines: List<String> = emptyList()
+    var shot: Shot? = null
+    var read: List<Line>? = null // the text on it, when it was read already
     var about = ""
-    var aboutEnglish = ""
 }
 
-/** Say it in English, get Chinese to paste. Nothing is typed or sent in the chat app. */
+/** The chat with English on it, and answers in Chinese to paste. Nothing is typed or sent in the chat app. */
 class ReplyActivity : Activity() {
     private val ui by lazy { Ui(this) }
     private val speaker by lazy { Speaker(this) }
@@ -31,6 +33,13 @@ class ReplyActivity : Activity() {
     private lateinit var say: EditText
     private var sent = "" // what the last answer was for; speaking again then starts afresh
     private var before = ""
+    private lateinit var view: LensView
+    private lateinit var root: LinearLayout
+    private lateinit var sheet: View
+    private lateinit var suggest: Button
+    private var messages: List<Line> = emptyList()
+    private var answered = "" // the message the answers on the page are for
+    private var understood = false // the AI has said what the messages mean; that is asked and paid for once
     private var round = 0 // speaking or asking again makes an answer still on its way worthless
     private val mic by lazy { Dictation(this, ui, "Speak", start = {
         round++; hideKeys(); speaker.hush(); note.text = "Say it in English."; Lens.llm.wake()
@@ -44,50 +53,110 @@ class ReplyActivity : Activity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        val shot = Chat.shot ?: Lens.pending.takeIf { intent.getBooleanExtra("screen", false) }
+        val read = Chat.read; val about = if (Chat.shot == null) "" else Chat.about // from the wheel nothing was picked
+        Chat.shot = null; Chat.read = null; Lens.pending = null; Chat.about = ""
         with(ui) {
-            val page = column().apply { setPadding(dp(16), dp(16), dp(16), dp(32)) }
+            val page = column().apply { setPadding(dp(16), dp(12), dp(16), dp(32)) }
             page.put(head("Reply"))
-            said = page.put(text(if (Chat.about.isEmpty()) "" else "Answering: ${Chat.aboutEnglish}", 16f), 8)
+            said = page.put(text("", 15f).apply { setTextIsSelectable(true) }, 10)
             warn = page.put(text("", 15f, Ui.DARK, bold = true).apply { background = box(Ui.WARN, 12); setPadding(dp(14), dp(10), dp(14), dp(10)) })
-            page.put(text("What do you want to say?", 14f, Ui.MUTED), 16)
+            results = page.put(column(), 10)
+            note = page.put(text(if (Lens.store.phoneOnly) "Nothing is sent. The AI on this phone writes it." else "This sends the messages on the screen to your AI. Phone and card numbers are hidden, but names are not.", 14f, Ui.MUTED), 10)
+            suggest = page.put(pictured("Suggest replies", R.drawable.ic_spark) { write("") }, 12); buttons += suggest
+            page.put(text("Or say it yourself", 14f, Ui.MUTED), 20)
             buttons += page.put(mic.button, 8)
-            if (mic.possible) page.put(text("Or type it", 14f, Ui.MUTED), 14)
             say = page.put(style(EditText(this@ReplyActivity)).apply {
                 hint = "In English, like: yes, but not too spicy"
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
                 isSingleLine = false; minLines = 2; maxLines = 5; gravity = Gravity.TOP
                 setPadding(dp(14), dp(12), dp(14), dp(12))
-            }, 6)
+            }, 10)
             buttons += page.put(button("Write it in Chinese", if (mic.possible) Ui.RAISED else Ui.ACCENT) {
                 if (say.text.isBlank()) { note.text = "Say or type what you want to say first, or press Suggest replies."; say.requestFocus() } else write(say.text.toString())
-            }, 12)
-            buttons += page.put(pictured("Suggest replies", R.drawable.ic_spark) { write("") }, 8)
-            note = page.put(text(if (Lens.store.phoneOnly) "Nothing is sent. The AI on this phone writes it." else "This sends the messages on the screen to your AI. Phone and card numbers are hidden, but names are not.", 14f, Ui.MUTED), 10)
+            }, 10)
             page.put(brain(), 0)
-            results = page.put(column(), 16)
-            scroll = ScrollView(this@ReplyActivity).apply { fitsSystemWindows = true; setBackgroundColor(Ui.BACK); addView(page) }
-            setContentView(scroll)
+            scroll = ScrollView(this@ReplyActivity).apply { setBackgroundColor(Ui.BACK); addView(page) }
+            view = LensView(this@ReplyActivity) { picked() }
+            sheet = scroll
+            root = LinearLayout(this@ReplyActivity).apply { setBackgroundColor(Ui.BACK); addView(view); addView(sheet)
+                setOnApplyWindowInsetsListener { v, x ->
+                    val i = x.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
+                    // The picture has a status bar of its own, so it goes all the way up.
+                    v.setPadding(i.left, if (view.visibility == View.VISIBLE) 0 else i.top, i.right, i.bottom)
+                    if (x.isVisible(WindowInsets.Type.ime()) && say.hasFocus()) scroll.postDelayed({ scroll.smoothScrollTo(0, say.bottom + dp(12) - scroll.height) }, 100)
+                    x
+                }
+            }
+            window.setDecorFitsSystemWindows(false)
+            window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
+            if (shot != null) window.decorView.post { window.insetsController?.hide(WindowInsets.Type.statusBars()) }
+            setContentView(root)
         }
-        fill(said, said.text.toString()); fill(warn, "")
-        if (intent.getBooleanExtra("screen", false)) read()
+        arrange()
+        fill(said, ""); fill(warn, "")
+        if (shot == null) { view.visibility = View.GONE; note.text = "Open the chat, hold the bubble and choose Reply again." }
+        else { view.show(shot.bitmap); read(shot, read, about) }
     }
 
-    /** From the bubble: reads the screen that was in front, then suggests answers at once. Speaking or typing in the meantime comes first. */
-    private fun read() {
-        Chat.lines = emptyList(); Chat.about = ""; Chat.aboutEnglish = ""
-        val s = Lens.pending; Lens.pending = null
-        if (s == null) { note.text = "Open the chat, hold the bubble and choose Reply again."; return }
-        val now = ++round
-        buttons.last().isEnabled = false; note.text = "Reading the screen…"
+    /** The chat above the answers, or beside them when the phone lies on its side. */
+    private fun arrange() {
+        val wide = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        root.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        fun part(weight: Float) = if (wide) LinearLayout.LayoutParams(0, -1, weight) else LinearLayout.LayoutParams(-1, 0, weight)
+        view.layoutParams = part(.9f); sheet.layoutParams = part(1.1f)
+    }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); arrange() }
+
+    /** Finds the messages and puts English on them. From the wheel it also suggests answers at once; speaking or typing in the meantime comes first. */
+    private fun read(s: Shot, ready: List<Line>?, about: String) {
+        val now = round; val atOnce = ready == null
+        if (atOnce) { suggest.isEnabled = false; note.text = "Reading the screen…" }
         Lens.work.execute {
-            val chat = runCatching { TextLogic.conversation(Lens.readAll(s), s.bitmap.width, s.bitmap.height) }.getOrDefault(emptyList())
+            val found = runCatching { TextLogic.messages(ready ?: Lens.readAll(s), s.bitmap.width, s.bitmap.height) }.getOrDefault(emptyList())
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                Chat.lines = chat; buttons.last().isEnabled = true
-                if (now != round || say.text.isNotBlank()) return@runOnUiThread
-                if (chat.isEmpty()) note.text = "No messages could be read here. Say or type what you want to say." else write("", quietly = true)
+                messages = found; view.lines = found; view.follow = found.lastOrNull()
+                if (about.isNotEmpty()) found.firstOrNull { it.side == Side.THEM && about in it.text }.let { m -> Chat.about = m?.text ?: about; view.pick(m); picked(quietly = true) }
+                if (atOnce && now == round) {
+                    suggest.isEnabled = true
+                    if (say.text.isBlank()) { if (found.isEmpty()) note.text = "No messages could be read here. Say or type what you want to say." else write("", quietly = true) }
+                }
             }
+            byPhone(found, cloud = atOnce && Lens.geminiOnly(s.app, s.alone))
         }
+    }
+
+    /** The phone's own English, on [Lens.work]. It never replaces what the AI said. */
+    private fun byPhone(l: List<Line>, cloud: Boolean) {
+        val mine = l.map { it.copy(english = null, source = Source.NONE) }
+        runCatching { Lens.translateLocal(mine, cloud = cloud) { !isDestroyed } }
+        runOnUiThread { if (!isDestroyed) { l.forEachIndexed { i, m -> if (m.english == null) { m.english = mine[i].english; m.source = mine[i].source } }; view.invalidate(); if (view.selected.isNotEmpty()) picked(quietly = true) } }
+    }
+
+    /** A message was touched: all of it in both languages, and the answer will be for that one if it is theirs. */
+    private fun picked(quietly: Boolean = false) {
+        val m = view.selected.firstOrNull()
+        Chat.about = m?.takeIf { it.side == Side.THEM }?.text.orEmpty()
+        fill(said, m?.let { (if (it.side == Side.THEM) "Answering: " else "") + (it.english?.let { e -> "$e\n" }.orEmpty()) + it.text }.orEmpty())
+        sort(); if (!quietly) scroll.smoothScrollTo(0, 0)
+    }
+
+    /** Answers to one message must not stand under another. They come back when that one is let go. */
+    private fun sort() {
+        results.visibility = if (Chat.about == answered) View.VISIBLE else View.GONE
+        ui.words(suggest, if (Chat.about.isEmpty()) "Suggest replies" else "Suggest replies to this message", R.drawable.ic_spark)
+    }
+
+    /** What the AI says the messages mean. A number or a "not" that does not match gets a mark. */
+    private fun understand(l: List<Line>, meant: Map<Int, String>) {
+        if (l !== messages || meant.isEmpty()) return
+        understood = true
+        meant.forEach { (n, en) -> l.getOrNull(n - 1)?.takeIf { TextLogic.hasHan(it.text) }?.let {
+            val sure = TextLogic.sameNot(it.text, en) && TextLogic.numbersKept(it.text, en) && !TextLogic.inventsNumbers(it.text, en)
+            it.english = if (sure) en else Lens.DOUBT + en; it.source = Source.AI
+        } }
+        view.invalidate(); if (view.selected.isNotEmpty()) picked(quietly = true)
     }
 
     override fun onStart() { super.onStart(); Front.enter() }
@@ -111,22 +180,27 @@ class ReplyActivity : Activity() {
         if (!quietly) { mic.stop(); hideKeys() }
         if (what.isNotBlank()) sent = what.trim()
         if (!quietly) buttons.forEach { it.isEnabled = false }
-        results.removeAllViews(); note.text = if (quietly) "Writing suggestions…" else "Writing…"
-        val chat = Chat.lines; val about = Chat.about
+        results.removeAllViews(); note.text = if (what.isBlank()) "Writing suggestions…" else "Writing…"
+        if (!quietly) scroll.smoothScrollTo(0, 0)
+        val from = messages; val chat = from.map(TextLogic::spoken); val explain = !understood && from.any { TextLogic.hasHan(it.text) }; val about = Chat.about; answered = about; sort()
         Lens.net.execute {
-            val r = runCatching { Lens.llm.reply(chat, about, what) }
+            val r = runCatching { Lens.llm.reply(chat, about, what, explain) }
             runOnUiThread {
-                if (isDestroyed || now != round) return@runOnUiThread
+                if (isDestroyed) return@runOnUiThread
+                r.getOrNull()?.let { understand(from, it.first.chat) }
+                if (!understood) Lens.work.execute { byPhone(from, cloud = false) } // no AI for now, and the chat has to be read
+                if (now != round) return@runOnUiThread
                 if (quietly && say.text.isNotBlank()) { note.text = ""; return@runOnUiThread } // the reader is writing
                 r.fold({ (d, reply) ->
                     buttons.forEach { it.isEnabled = true }
-                    d.said?.takeIf { chat.isNotEmpty() || about.isNotEmpty() }?.let { fill(said, "They said: $it") }
+                    // The picture says it, unless it could not be put there.
+                    if (!understood && view.selected.isEmpty()) d.said?.takeIf { chat.isNotEmpty() }?.let { fill(said, "They said: $it") }
                     fill(warn, d.warning?.let { "⚠  $it" }.orEmpty())
                     d.replies.forEach { card(if (it.english.isEmpty()) Draft(it.zh, "Checking what it says…") else it) }; if (reply.fromPhone) check(d.replies)
                     Lens.trip.note("Reply", what.ifBlank { "Suggested replies" }, (chat.takeLast(6) + d.replies.map { "${it.zh} = ${it.english}" }).joinToString("\n"))
                     note.text = (if (d.replies.isEmpty()) "No usable reply came back. Try again.\n" else "") + reply.note("text only")
-                    if (d.replies.isNotEmpty()) scroll.post { scroll.smoothScrollTo(0, maxOf(0, (if (d.warning != null) warn else note).top - ui.dp(12))) }
-                }, { if (what.isBlank()) { buttons.forEach { b -> b.isEnabled = true }; note.text = it.message ?: "Something went wrong." } else offline(what, it.message.orEmpty()) })
+                    if (!quietly) scroll.post { scroll.smoothScrollTo(0, 0) }
+                }, { if (what.isBlank()) { buttons.forEach { b -> b.isEnabled = true }; note.text = (it.message ?: "Something went wrong.") + (if (chat.isNotEmpty() && !understood) "\nThe English above is the phone's own and can be wrong." else "") } else offline(what, it.message.orEmpty()) })
             }
         }
     }
@@ -151,13 +225,11 @@ class ReplyActivity : Activity() {
     }
 
     private fun card(d: Draft) = with(ui) {
-        results.put(card(), 12).apply {
-            put(text(d.zh, 20f).apply { setTextIsSelectable(true) })
-            put(text(d.english, 15f, Ui.MUTED), 6)
-            put(LinearLayout(context), 14).apply {
-                addView(button("Copy", Ui.ACCENT) { copy(d.zh) }.apply { minHeight = dp(64) }, LinearLayout.LayoutParams(0, -2, 2f))
-                addView(icon(R.drawable.ic_sound, "Listen") { speaker.say(d.zh, true) }.apply { minHeight = dp(64) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
-            }
+        results.put(row(), 8).apply {
+            background = box(Ui.PANEL, 16, Ui.LINE); setPadding(dp(14), dp(10), dp(8), dp(10))
+            addView(column().apply { put(text(d.zh, 18f).apply { setTextIsSelectable(true) }); put(text(d.english, 14f, Ui.MUTED), 2) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_sound, "Listen") { speaker.say(d.zh, true) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+            addView(icon(R.drawable.ic_copy, "Copy", Ui.ACCENT) { copy(d.zh) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
         }
         Unit
     }

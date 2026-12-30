@@ -14,6 +14,10 @@ data class Line(
     var background: Int = -1,
     /** The button around the text, when the app tells us where it is. */
     val button: NodeBox? = null,
+    /** A whole chat message, and whose. Its English may take several rows. */
+    val side: Side = Side.NONE,
+    /** How high one row of it is. */
+    val row: Int = 0,
 ) {
     /** How far the reader dragged the label away, in bitmap pixels. */
     var moveX = 0f
@@ -21,6 +25,8 @@ data class Line(
     val cx get() = (left + right) / 2f
     val cy get() = (top + bottom) / 2f
 }
+
+enum class Side { NONE, THEM, ME, NOTE }
 
 enum class Source { NONE, GLOSSARY, CACHE, DEVICE, AI }
 
@@ -53,7 +59,7 @@ data class Phrase(val group: String, val english: String, val zh: String)
 /** Something to send, with what it means so the reader can check it first. */
 data class Draft(val zh: String, val english: String)
 
-data class Drafts(val said: String?, val warning: String?, val replies: List<Draft>)
+data class Drafts(val said: String?, val warning: String?, val replies: List<Draft>, val chat: Map<Int, String> = emptyMap())
 
 data class Glyph(val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int)
 
@@ -449,7 +455,11 @@ object TextLogic {
     private val stamp = Regex("""^(?:(?:上午|下午|凌晨|早上|晚上|昨天|今天|星期.|周.)\s*)*\d{1,2}[:：]\d{2}(?:\s*[AaPp]\.?[Mm]\.?)?\W*$""")
 
     /** Who said what, from which edge a bubble sits against. Leaves out the title bar, so the contact's name is not sent. */
-    fun conversation(lines: List<Line>, w: Int, h: Int): List<String> {
+    fun conversation(lines: List<Line>, w: Int, h: Int) = messages(lines, w, h).map(::spoken)
+    fun spoken(m: Line) = "${m.side}: ${mask(m.text)}"
+
+    /** The same, each message as one line around all its rows. */
+    fun messages(lines: List<Line>, w: Int, h: Int): List<Line> {
         val groups = mutableListOf<MutableList<Line>>()
         for (l in lines.filter { it.cy > h * .105f && it.cy < h * .93f && !it.state.startsWith("icon") && !stamp.matches(it.text) }.sortedBy { it.top }) {
             val tall = l.bottom - l.top
@@ -457,14 +467,15 @@ object TextLogic {
             val g = groups.lastOrNull { val p = it.last(); (kotlin.math.abs(l.cy - p.cy) < tall * .4f && l.left - p.right in 0..tall * 2) || l.top - p.bottom < tall * .7f && l.top > p.cy && kotlin.math.abs(l.left - p.left) < tall }
             if (g != null) g += l else groups += mutableListOf(l)
         }
-        return groups.filter { g -> g.any { hasHan(it.text) } || g.sumOf { it.text.length } > 1 }.takeLast(12).map { g ->
+        return groups.filter { g -> g.any { hasHan(it.text) } || g.sumOf { it.text.length } > 1 }.takeLast(12).mapIndexed { i, g ->
             val left = g.minOf { it.left }; val right = w - g.maxOf { it.right }
             val who = when {
-                left > w * .2f && right > w * .2f && kotlin.math.abs(left - right) < w * .08f -> "NOTE"
-                left <= right -> "THEM"
-                else -> "ME"
+                left > w * .2f && right > w * .2f && kotlin.math.abs(left - right) < w * .08f -> Side.NOTE
+                left <= right -> Side.THEM
+                else -> Side.ME
             }
-            "$who: ${mask(g.joinToString("") { l -> if (hasHan(l.text)) l.text else l.text + " " }.trim())}"
+            Line(i + 1, g.joinToString("") { l -> if (hasHan(l.text)) l.text else l.text + " " }.trim(), left, g.minOf { it.top }, w - right, g.maxOf { it.bottom },
+                background = g[0].background, side = who, row = g.minOf { it.bottom - it.top })
         }
     }
 
@@ -687,19 +698,20 @@ object TextLogic {
         fun echo(zh: String) = bare(zh).let { it.length >= 6 && it in theirs }
         fun fill(s: String) = kept.foldIndexed(s) { i, acc, v -> acc.replace("[#${i + 1}]", v) }.trim()
         var said: String? = null; var warning: String? = null
-        val out = mutableListOf<Draft>()
+        val out = mutableListOf<Draft>(); val meant = mutableMapOf<Int, String>()
         for (row in reply.lines()) {
             val p = row.trim().split('|', limit = 3)
             val a = p.getOrNull(1)?.trim().orEmpty()
             if (a.isEmpty()) continue
             when (p[0].trim()) {
                 "S" -> said = p.drop(1).joinToString("|").trim()
-                "W" -> warning = p.drop(1).joinToString("|").trim()
+                "W" -> warning = p.drop(1).joinToString("|").trim().takeUnless { bare(it).equals("none", true) }
+                "T" -> a.toIntOrNull()?.takeIf { it in 1..chat.size }?.let { n -> p.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() && !hasHan(it) && "[hidden]" !in it }?.let { meant[n] = it } }
                 // A blank left in the text must never be sent by accident.
                 "R" -> Draft(fill(a), fill(p.getOrElse(2) { "" })).takeIf { d -> whole(p[1], kept.size) && whole(p.getOrElse(2) { "" }, kept.size) && d.english.isNotEmpty() && hasHan(d.zh) && "[hidden]" !in d.zh && !echo(d.zh) && out.none { it.zh == d.zh } }?.let { out += it }
             }
         }
-        return Drafts(said, warning, out.take(3))
+        return Drafts(said, warning, out.take(3), meant)
     }
 
     fun encodeBatch(texts: List<String>) = texts.mapIndexed { i, s -> "${i + 1}|${mask(s)}" }.joinToString("\n")
