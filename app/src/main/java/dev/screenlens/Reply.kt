@@ -31,8 +31,9 @@ class ReplyActivity : Activity() {
     private lateinit var say: EditText
     private var sent = "" // what the last answer was for; speaking again then starts afresh
     private var before = ""
+    private var round = 0 // speaking or asking again makes an answer still on its way worthless
     private val mic by lazy { Dictation(this, ui, "Speak", start = {
-        hideKeys(); speaker.hush(); note.text = "Say it in English."; Lens.llm.wake()
+        round++; hideKeys(); speaker.hush(); note.text = "Say it in English."; Lens.llm.wake()
         before = say.text.toString().trim().takeIf { it != sent }.orEmpty()
     }, partial = ::heard, trouble = { note.text = it }, got = { heard(it); write(say.text.toString()) }) }
     private lateinit var warn: TextView
@@ -68,6 +69,25 @@ class ReplyActivity : Activity() {
             setContentView(scroll)
         }
         fill(said, said.text.toString()); fill(warn, "")
+        if (intent.getBooleanExtra("screen", false)) read()
+    }
+
+    /** From the bubble: reads the screen that was in front, then suggests answers at once. Speaking or typing in the meantime comes first. */
+    private fun read() {
+        Chat.lines = emptyList(); Chat.about = ""; Chat.aboutEnglish = ""
+        val s = Lens.pending; Lens.pending = null
+        if (s == null) { note.text = "Open the chat, hold the bubble and choose Reply again."; return }
+        val now = ++round
+        buttons.last().isEnabled = false; note.text = "Reading the screen…"
+        Lens.work.execute {
+            val chat = runCatching { TextLogic.conversation(Lens.readAll(s), s.bitmap.width, s.bitmap.height) }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                Chat.lines = chat; buttons.last().isEnabled = true
+                if (now != round || say.text.isNotBlank()) return@runOnUiThread
+                if (chat.isEmpty()) note.text = "No messages could be read here. Say or type what you want to say." else write("", quietly = true)
+            }
+        }
     }
 
     override fun onStart() { super.onStart(); Front.enter() }
@@ -85,16 +105,19 @@ class ReplyActivity : Activity() {
 
     private fun fill(v: TextView, s: String) { v.text = s; v.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE }
 
-    private fun write(what: String) {
-        mic.stop(); hideKeys()
+    /** [quietly]: nobody pressed anything, so the reader can go on speaking or typing. */
+    private fun write(what: String, quietly: Boolean = false) {
+        val now = ++round
+        if (!quietly) { mic.stop(); hideKeys() }
         if (what.isNotBlank()) sent = what.trim()
-        buttons.forEach { it.isEnabled = false }
-        results.removeAllViews(); note.text = "Writing…"
+        if (!quietly) buttons.forEach { it.isEnabled = false }
+        results.removeAllViews(); note.text = if (quietly) "Writing suggestions…" else "Writing…"
         val chat = Chat.lines; val about = Chat.about
         Lens.net.execute {
             val r = runCatching { Lens.llm.reply(chat, about, what) }
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (isDestroyed || now != round) return@runOnUiThread
+                if (quietly && say.text.isNotBlank()) { note.text = ""; return@runOnUiThread } // the reader is writing
                 r.fold({ (d, reply) ->
                     buttons.forEach { it.isEnabled = true }
                     d.said?.takeIf { chat.isNotEmpty() || about.isNotEmpty() }?.let { fill(said, "They said: $it") }

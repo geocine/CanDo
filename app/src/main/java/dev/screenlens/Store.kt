@@ -52,6 +52,8 @@ class Store(ctx: Context) {
     var hearing: Int get() = prefs.getInt("hearing", 0); set(v) = prefs.edit().putInt("hearing", v).apply()
     /** The reader has had a conversation, so Talk explains itself no more. */
     var talked: Boolean get() = prefs.getBoolean("talked", false); set(v) = prefs.edit().putBoolean("talked", v).apply()
+    /** What holding the bubble offers, in order. */
+    var wheel: List<Act> get() = WheelLogic.read(prefs.getString("wheel", "")!!); set(v) = prefs.edit().putString("wheel", WheelLogic.write(v)).apply()
     /** In Talk, the other person's turn starts by itself. */
     var turns: Boolean get() = prefs.getBoolean("turns", false); set(v) = prefs.edit().putBoolean("turns", v).apply()
     var trip: Boolean get() = prefs.getBoolean("trip", false); set(v) = prefs.edit().putBoolean("trip", v).apply()

@@ -88,7 +88,7 @@ class MainActivity : Activity() {
     override fun onPause() { super.onPause(); Lens.money.changed = null }
     private fun look(on: Boolean) {
         bubble.text = if (on) "●  Bubble is on" else "○  Bubble is off"; bubble.setTextColor(if (on) Ui.GOOD else Ui.INK)
-        bubbleHow.text = if (on) "Tap it in any app to read the screen in English. Hold it for live labels." else "Turn it on to read any app in English."
+        bubbleHow.text = if (on) "Tap it in any app to read the screen in English. Hold it for " + Lens.store.wheel.let { l -> if (l.size == 1) l[0].what else l.take(2).joinToString(", ") { it.what } + " and more" } + "." else "Turn it on to read any app in English."
         val live = TapeService.now != null
         record.text = if (live) "● Recording now" else "Guides, videos"; record.setTextColor(if (live) Ui.CORAL else Ui.MUTED)
         if (ears.possible) ears.installed { check(on, it) } else check(on, emptyList())

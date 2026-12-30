@@ -44,6 +44,7 @@ class LensService : AccessibilityService() {
     private var bubble: Bubble? = null
     private var overlay: Overlay? = null
     private var caption: Caption? = null
+    private var wheel: Wheel? = null
     private var live = false
     @Volatile private var generation = 0
     private var firstChange = 0L
@@ -78,7 +79,7 @@ class LensService : AccessibilityService() {
     private val liveTick = Runnable { liveCapture() }
     private val screenState = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (i.action == Intent.ACTION_SCREEN_OFF) { setLive(false); clearOverlay() }
+            if (i.action == Intent.ACTION_SCREEN_OFF) { closeWheel(); setLive(false); clearOverlay() }
             // Unlocking says so itself; the lock may still be closing at that moment.
             locked = i.action != Intent.ACTION_USER_PRESENT && isLocked()
             showBubble(!Front.showing)
@@ -97,7 +98,7 @@ class LensService : AccessibilityService() {
     }
 
     /** While the phone is turning, Android may still give the old size, so look once more when it has settled. */
-    private fun turned() { bubble?.place(); caption?.place(); main.removeCallbacks(settled); main.postDelayed(settled, 600) }
+    private fun turned() { bubble?.let { if (it.turned) closeWheel() }; bubble?.place(); caption?.place(); main.removeCallbacks(settled); main.postDelayed(settled, 600) }
     private val settled = Runnable { bubble?.place(); caption?.place() }
     override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); turned() }
 
@@ -139,7 +140,7 @@ class LensService : AccessibilityService() {
     private fun release() {
         runCatching { unregisterReceiver(screenState) }
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(screenSize)
-        clearOverlay()
+        clearOverlay(); closeWheel()
         caption?.close(); caption = null
         bubble?.let { runCatching { wm.removeView(it) } }
         bubble = null
@@ -224,6 +225,7 @@ class LensService : AccessibilityService() {
         if (!live) return
         val now = SystemClock.uptimeMillis()
         if (now - liveSince > 15 * 60_000) { setLive(false); toast("Live labels turned off after 15 minutes to save battery."); return }
+        if (wheel != null) { schedule(300); return } // it would be in the picture
         // One at a time. A reading of a screen that has gone does not count: it stops by itself.
         if (taking || reading == generation) { again = true; return }
         firstChange = 0
@@ -349,7 +351,8 @@ class LensService : AccessibilityService() {
 
     // ---- capture on demand ---------------------------------------------------------------------
 
-    private fun capture(attempt: Int = 0) {
+    /** [reply]: straight to an answer for the chat on the screen. */
+    private fun capture(attempt: Int = 0, reply: Boolean = false) {
         generation++ // live work must not hold this up
         clearOverlay()
         bubble?.visibility = View.INVISIBLE; caption?.show(false)
@@ -357,7 +360,7 @@ class LensService : AccessibilityService() {
         main.postDelayed({
             takeScreenshot(Display.DEFAULT_DISPLAY, Lens.grab, callback { b, error ->
                 if (b == null && error == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && attempt < 3) {
-                    main.postDelayed({ capture(attempt + 1) }, 350)
+                    main.postDelayed({ capture(attempt + 1, reply) }, 350)
                     return@callback
                 }
                 showBubble(!Front.showing)
@@ -367,7 +370,8 @@ class LensService : AccessibilityService() {
                     val nodes = runCatching { nodes() }.getOrDefault(emptyList())
                     main.post {
                         Lens.pending = Shot(b, app, nodes, alone = alone)
-                        startActivity(Intent(this, LensActivity::class.java)
+                        if (reply) startActivity(Intent(this, ReplyActivity::class.java).putExtra("screen", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                        else startActivity(Intent(this, LensActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
                     }
                 }
@@ -469,7 +473,7 @@ class LensService : AccessibilityService() {
         main.postDelayed({ if (overlay === o) clearOverlay() }, 10_000)
     }
 
-    fun showBubble(on: Boolean) { if (!on && live) clearOverlay() // labels for the app behind do not belong on our own page
+    fun showBubble(on: Boolean) { if (!on) closeWheel(); if (!on && live) clearOverlay() // labels for the app behind do not belong on our own page
         bubble?.visibility = if (on && !locked) View.VISIBLE else View.INVISIBLE; caption?.show(on && !locked) }
 
     fun forget() { revision++; frames.clear() }
@@ -503,6 +507,45 @@ class LensService : AccessibilityService() {
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
+    // ---- holding the bubble --------------------------------------------------------------------
+
+    private fun closeWheel() { wheel?.let { runCatching { wm.removeViewImmediate(it) } }; wheel = null }
+
+    /** One choice needs no wheel. Live labels can always be stopped here, also when they are not among the choices. */
+    private fun held(b: Bubble) {
+        closeWheel()
+        val acts = Lens.store.wheel.let { if (live && Act.LIVE !in it) it + Act.LIVE else it }
+        if (acts.size == 1) return act(acts[0])
+        val w = Wheel(this, acts, live, b.p.x + b.p.width / 2f, b.p.y + b.p.height / 2f, b.room.x + b.p.width, b.room.y + b.p.height,
+            { startActivity(Intent(this, SettingsActivity::class.java).putExtra("wheel", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) }) { closeWheel(); it?.let(::act) }
+        if (runCatching { wm.addView(w, params(b.room.x + b.p.width, b.room.y + b.p.height, 0)) }.isSuccess) wheel = w
+    }
+
+    private fun act(a: Act) {
+        fun go(c: Class<*>, part: String? = null) = startActivity(Intent(this, c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (c == PhrasesActivity::class.java) { addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK); putExtra("part", part) } })
+        when (a) {
+            Act.LIVE -> { setLive(!live); toast(if (live) "Live labels on. Hold the bubble to stop." else "Live labels off") }
+            Act.REPLY -> capture(reply = true)
+            Act.SHOT -> shoot()
+            Act.TALK -> go(TalkActivity::class.java)
+            Act.CAMERA -> go(CameraActivity::class.java)
+            Act.TEXT -> go(PasteActivity::class.java)
+            Act.RECORD -> go(RecordActivity::class.java)
+            Act.PHRASES -> go(PhrasesActivity::class.java, "phrases")
+            Act.HOTEL -> go(PhrasesActivity::class.java, "hotel")
+            Act.MONEY -> go(MoneyActivity::class.java)
+            Act.TRIP -> go(TripActivity::class.java)
+            Act.HELP -> go(PhrasesActivity::class.java)
+        }
+    }
+
+    /** The phone's own screenshot, saved with the others. Live labels stay in it, the bubble does not. */
+    private fun shoot() {
+        bubble?.visibility = View.INVISIBLE
+        main.postDelayed({ if (!performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)) toast("This phone did not take a screenshot.") }, 150)
+        main.postDelayed({ showBubble(!Front.showing) }, 1_200)
+    }
+
     @SuppressLint("ViewConstructor")
     private inner class Bubble(val p: LayoutParams) : View(this) {
         var active = false
@@ -514,14 +557,14 @@ class LensService : AccessibilityService() {
         private val hold = Runnable {
             held = true
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            setLive(!live)
-            toast(if (live) "Live labels on. Hold the bubble to stop." else "Live labels off")
+            held(this)
         }
 
         // Where it rests, as a share of the room there is. In pixels it would fall outside the screen when the phone is turned.
         private var restX = .99f; private var restY = .35f
 
-        private var room = Point()
+        var room = Point(); private set
+        val turned get() = measure() != room
 
         private fun measure() = Point().also { @Suppress("DEPRECATION") getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(it); it.offset(-p.width, -p.height) }
         fun settle() { room = measure(); p.x = (room.x * restX).toInt(); p.y = (room.y * restY).toInt() }
@@ -535,7 +578,10 @@ class LensService : AccessibilityService() {
             wm.updateViewLayout(this, p)
         }
 
-        init { contentDescription = getString(R.string.app_name) + ": tap to translate, hold for live labels" }
+        init { contentDescription = getString(R.string.app_name) + ": tap to translate, hold for more" }
+
+        /** It rests at the edge, where a swipe would otherwise mean Back. */
+        override fun onLayout(c: Boolean, l: Int, t: Int, r: Int, b: Int) { systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t)) }
 
         override fun onDraw(c: Canvas) {
             val r = width / 2f
@@ -560,16 +606,17 @@ class LensService : AccessibilityService() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; dragging = false; held = false
-                    postDelayed(hold, 500)
+                    postDelayed(hold, 400)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!dragging && hypot(e.rawX - downX, e.rawY - downY) > slop) { dragging = true; removeCallbacks(hold) }
-                    if (dragging && !held) {
+                    if (held) wheel?.steer(e.rawX, e.rawY)
+                    else if (dragging) {
                         move(startX + (e.rawX - downX).toInt(), startY + (e.rawY - downY).toInt())
                     }
                 }
-                MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (!dragging && !held) capture() }
-                MotionEvent.ACTION_CANCEL -> removeCallbacks(hold)
+                MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (held) wheel?.release() else if (!dragging) capture() }
+                MotionEvent.ACTION_CANCEL -> { removeCallbacks(hold); if (held) closeWheel() }
             }
             return true
         }

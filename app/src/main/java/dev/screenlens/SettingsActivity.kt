@@ -76,6 +76,25 @@ class SettingsActivity : Activity() {
             }
 
             page.put(card(), 12).apply {
+                put(text("Hold the bubble", 18f, bold = true))
+                put(text("Hold it, swipe towards a choice and let go. Choose up to ${WheelLogic.MOST}, in the order you want them. With only one, holding does it at once.\n\nQuick reply sends the messages on the screen to your AI and suggests answers.", 15f, Ui.MUTED), 6)
+                val all = mutableMapOf<Act, Button>()
+                fun paintAll() = all.forEach { (a, b) ->
+                    val n = st.wheel.indexOf(a)
+                    ui.paint(b, if (n < 0) Ui.RAISED else Ui.ACCENT); words(b, if (n < 0) a.what else "${n + 1}. ${a.what}", a.icon)
+                    b.contentDescription = a.what + if (n < 0) ", not chosen" else ", number ${n + 1}"
+                }
+                fun press(a: Act) {
+                    val was = st.wheel; st.wheel = WheelLogic.toggle(was, a); paintAll()
+                    if (st.wheel == was) android.widget.Toast.makeText(context, if (a in was) "Keep at least one." else "That is ${WheelLogic.MOST} already. Take one out first.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                for ((i, two) in Act.entries.chunked(2).withIndex()) put(two(two[0].let { a -> pictured(a.what, a.icon) { press(a) }.also { all[a] = it } },
+                    two[1].let { a -> pictured(a.what, a.icon) { press(a) }.also { all[a] = it } }), if (i == 0) 12 else 8)
+                paintAll()
+                if (s == null && intent.getBooleanExtra("wheel", false)) post { (page.parent as ScrollView).scrollTo(0, top - dp(24)) }
+            }
+
+            page.put(card(), 12).apply {
                 put(text("Offline translation", 18f, bold = true))
                 model = put(text(""), 8)
                 download = put(button("Download Chinese (about 30 MB)", Ui.ACCENT) {
@@ -184,7 +203,7 @@ class SettingsActivity : Activity() {
             part("Help")
             page.put(card(), 12).apply {
                 put(text("How to use it", 18f, bold = true))
-                put(text("Tap the bubble to translate the screen.\nHold it for live labels. Hold again to stop.\nTap any label to read it, or hold and drag it out of the way.\nPress Circle to ask about a part of the screen. Pinch to zoom.\nIn a chat, tap the bubble, then Reply."), 8)
+                put(text("Tap the bubble to translate the screen.\nHold it and swipe for Talk, Quick reply and the rest.\nTap any label to read it, or hold and drag it out of the way.\nPress Circle to ask about a part of the screen. Pinch to zoom.\nIn a chat, hold the bubble and choose Reply."), 8)
                 put(button("Open a practice screen") { startActivity(Intent(context, PracticeActivity::class.java)) }, 16)
                 put(button("Open a practice chat") { startActivity(Intent(context, PracticeActivity::class.java).putExtra("chat", true)) })
             }
