@@ -104,6 +104,10 @@ object Lens {
     }
     lateinit var phrases: List<Phrase>
         private set
+    lateinit var bank: Bank
+        private set
+    /** Sentences somebody chose or wrote by hand: the reader's own first. */
+    val known get() = bank.all + phrases
     @Volatile var modelReady = false
         private set
     private val memory = object : LinkedHashMap<String, String>(256, .75f, true) {
@@ -115,7 +119,7 @@ object Lens {
 
     fun init(ctx: Context) {
         app = ctx
-        store = Store(ctx); val net = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        store = Store(ctx); bank = Bank(store); val net = ctx.getSystemService(android.net.ConnectivityManager::class.java)
         brain = Brain(ctx); llm = Llm(store, net, brain); trip = Trip(ctx); places = Places(ctx) { trip.file }
         tapes = Tapes(ctx); money = Money(store); home = Home(store, net); scribe = Scribe(ctx)
         val began = System.currentTimeMillis()
@@ -352,13 +356,13 @@ object Lens {
     private fun run(t: com.google.mlkit.nl.translate.Translator, s: String) = Tasks.await(t.translate(s), 10, TimeUnit.SECONDS).trim()
 
     /** Speech, on the phone. True when it is a ready-made sentence. Blocking; call on [work]. */
-    fun interpret(text: String, fromEnglish: Boolean): Pair<String, Boolean> {
-        TextLogic.phrase(text, phrases)?.let { return (if (fromEnglish) it.zh else it.english) to true }
+    fun interpret(text: String, fromEnglish: Boolean, ready: List<Phrase> = known): Pair<String, Boolean> {
+        TextLogic.phrase(text, ready)?.let { return (if (fromEnglish) it.zh else it.english) to true }
         if (!fromEnglish) return (glossary[TextLogic.clean(text).trimEnd('。', '？', '！', '.', '?', '!')] ?: TextLogic.tidy(run(translator, TextLogic.countable(text)))) to false
         return TextLogic.sentences(text).joinToString("") { s ->
             val thing = TextLogic.pricedThing(s)
             when {
-                TextLogic.phrase(s, phrases) != null -> TextLogic.phrase(s, phrases)!!.zh
+                TextLogic.phrase(s, ready) != null -> TextLogic.phrase(s, ready)!!.zh
                 thing != null -> run(toChinese, thing).trimEnd('。', '.', '？') + "多少钱？"
                 else -> framed(s) ?: run(toChinese, s)
             }

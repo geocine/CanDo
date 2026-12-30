@@ -135,7 +135,9 @@ class PasteActivity : ComponentActivity() {
         var now = first; var plain: Button? = null // offered when Gemini does not answer
         val id = run
         result.put(card()).apply {
-            val words = put(text(first, 19f).apply { setTextIsSelectable(true) })
+            val words = text(first, 19f).apply { setTextIsSelectable(true) }
+            val star = star { if (toChinese) from to now else now to from }
+            put(row()).apply { gravity = Gravity.TOP; addView(words, LinearLayout.LayoutParams(0, -2, 1f)); addView(star.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) }) }
             Lens.money.beside(from).let { if (it.isNotEmpty()) put(text(it.replace(" · ", "\n"), 16f, Ui.GOOD), 8) }
             val figures = put(text("⚠  The numbers may be wrong. Check them against the original.", 15f, Ui.WARN, true), 8)
             val means = put(text(back?.let { "Rough check: $it" }.orEmpty(), 14f, Ui.MUTED), 8)
@@ -143,6 +145,7 @@ class PasteActivity : ComponentActivity() {
                 words.visibility = if (now.isEmpty()) View.GONE else View.VISIBLE
                 figures.visibility = if (now.isEmpty() || TextLogic.sameFigures(from, now) && TextLogic.sameNot(from, now)) View.GONE else View.VISIBLE
                 figures.text = if (TextLogic.sameFigures(from, now)) "⚠  A “not” may be lost or added. Check it against the original." else "⚠  The numbers may be wrong. Check them against the original."
+                star.visibility = if (now.isEmpty() || from.length > 200 || figures.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 means.visibility = if (back == null || now != first) View.GONE else View.VISIBLE
             }
             show()

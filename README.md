@@ -13,6 +13,7 @@
 - **Menus and signs:** photograph a menu for dishes, prices and what the restaurant marks as popular, then show the waiter an order card in Chinese
 - **Chat replies:** in WhatsApp, WeChat and others, say or type what you want in English, or ask for suggestions, then copy the Chinese and paste it
 - **Talk:** your words appear as you speak. Correct them if needed, press **Send**, and they hear Chinese. Their Chinese appears live too and comes back in English at once. Online, Gemini can listen, even in a noisy street. Online, AI words it the way a local would. Without internet, the phone does it
+- **My phrases:** press the star on any sentence to keep it, or add your own by voice or typing. Change, reorder or remove them. They work without internet, and Talk uses your wording when you say one
 - **Recorder:** record a guide or an announcement, or open a voice message or a video, and read it in English while they speak or later. Your home PC hears it, even on a noisy street
 - **English over videos:** choose **Phone sound** in the recorder and play a video in another app. The English appears over it about 3 seconds after each sentence, or translate it all later. Android asks each time, and some apps do not let their sound be recorded
 - **My trip:** when you turn it on, it remembers everything you translate, so you can ask "which hotel had breakfast?" days later

@@ -318,7 +318,7 @@ class TalkActivity : Activity() {
         val s = t.trim()
         if (early?.let { it.who == who && it.text == s } == true) return
         early?.made?.cancel(true); early = null
-        if (!gemini || who == TextLogic.isChinese(s) || TextLogic.phrase(s, Lens.phrases) != null) return
+        if (!gemini || who == TextLogic.isChinese(s) || TextLogic.phrase(s, Lens.known) != null) return
         val before = earlier(talk)
         val made = java.util.concurrent.FutureTask { make(who, s, before) }
         val mine = Early(who, s, before, made); early = mine
@@ -332,7 +332,7 @@ class TalkActivity : Activity() {
 
     /** [old] is the line this corrects. [phone]: the reader chose the phone's translation for it. */
     private fun said(who: Boolean, t: String, old: Said? = null, phone: Boolean = false) {
-        val known = TextLogic.phrase(t, Lens.phrases) != null // written by hand, so no AI is needed or better
+        val known = TextLogic.phrase(t, Lens.known) != null // written by hand, so no AI is needed or better
         if (gemini && !known && !phone) { online(who, t, old); return }
         status.text = "Translating…"
         val id = ++turn
@@ -443,7 +443,9 @@ class TalkActivity : Activity() {
             val back = put(text("", 15f, Ui.MUTED), 6)
             if (line.by.isNotEmpty()) put(text(line.by, 14f, Ui.MUTED), 6).apply { by = this }
             val tools = put(LinearLayout(context), 12)
-            fun means() { back.text = line.back?.let { if (line.by == "Gemini") "They will understand: $it" else "Rough check: $it" }; by?.text = line.by; back.visibility = if (line.back == null || old) View.GONE else View.VISIBLE
+            // What may be wrong is not kept. Correct it first.
+            val star = star { if (line.mine) line.text to line.other else line.other to line.text }
+            fun means() { star.visibility = if (sound(line)) View.VISIBLE else View.GONE; back.text = line.back?.let { if (line.by == "Gemini") "They will understand: $it" else "Rough check: $it" }; by?.text = line.by; back.visibility = if (line.back == null || old) View.GONE else View.VISIBLE
                 by?.visibility = if (old || line.by == "Gemini") View.GONE else View.VISIBLE; tools.visibility = if (old) View.GONE else View.VISIBLE
                 val safe = sound(line); val dark = !old && safe // a filled card says "show it", so a doubtful one is not filled
                 side(self, line.mine, old, safe); name.text = if (safe) label(line.mine, old) else if (line.mine) "Check before you show it" else "This may be wrong"; name.setTextColor(if (!safe) Ui.WARN else if (!old) Ui.DARK else if (line.mine) Ui.ACCENT else Ui.CORAL)
@@ -458,10 +460,12 @@ class TalkActivity : Activity() {
             if (at >= 0) { rows.removeView(self); rows.addView(self, at) }
             big.setOnClickListener { if (old) { small(); old = false; small = ::shrink; means() } }
             tools.apply {
-                fun add(b: Button) = addView(b.apply { setPadding(dp(4), 0, dp(4), 0) }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (childCount > 0) marginStart = dp(8) })
+                isBaselineAligned = false
+                fun add(b: Button) = addView(b.apply { setPadding(dp(4), dp(4), dp(4), dp(4)) }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (childCount > 0) marginStart = dp(8) })
                 add(icon(R.drawable.ic_sound, "Say again") { quit(); val id = turn; speaker.say(line.other, line.mine) { next(line, id) } })
                 if (line.mine) add(icon(R.drawable.ic_big, "Show big") { if (sound(line)) Big.open(this@TalkActivity, line.other, line.text) else Big.open(this@TalkActivity, line.other, "⚠  This may be wrong. Check: ${line.text}", say = false) })
-                if (Lens.llm.usable && !byAi && (line.by.isEmpty() || Lens.store.geminiOnly)) {
+                add(star)
+                if (Lens.llm.usable && !byAi && TextLogic.phrase(line.text, Lens.known) == null && (line.by.isEmpty() || Lens.store.geminiOnly)) {
                     val name = if (Lens.store.geminiOnly) "Ask Gemini" else "Ask AI"
                     lateinit var better: Button
                     better = button(name) {
@@ -530,14 +534,16 @@ class PhrasesActivity : Activity() {
             }
             hotel = page.getChildAt(page.childCount - 1); more = page.childCount
             val places = mutableListOf<Pair<String, View>>("Emergency numbers" to page.getChildAt(0), "My hotel" to hotel!!)
-            for ((group, list) in Lens.phrases.groupBy { it.group }) page.put(column(), 24).apply {
-                places += group to this
-                put(text(group, 18f, bold = true))
-                for (p in list) put(button("") { Big.open(this@PhrasesActivity, p.zh, p.english) }.apply {
-                    gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(10)); textSize = 16f * Lens.store.textScale
-                    text = android.text.SpannableString("${p.english}\n${p.zh}").apply { setSpan(android.text.style.ForegroundColorSpan(Ui.MUTED), p.english.length, length, 0) }
-                }, 8)
+            for ((group, list) in Lens.phrases.groupBy { it.group }) {
+                page.put(column(), 24).apply {
+                    places += group to this
+                    put(text(group, 18f, bold = true))
+                    for (p in list) put(sentence(p), 8)
+                }
+                if (page.childCount == more + 1) { own = page.put(column(), 24); places += BankLogic.GROUP to own!! } // after the emergencies
             }
+            fill(); Lens.bank.watchers += changed
+            if (intent.getStringExtra("part") == "phrases") places.sortBy { it.second !== own }
             val scroll = ScrollView(this@PhrasesActivity).apply { addView(page) }
             // Straight to what is needed: nobody scrolls through the emergencies for a bowl of noodles.
             val jump = row().apply { setPadding(dp(16), 0, dp(8), dp(12))
@@ -549,11 +555,36 @@ class PhrasesActivity : Activity() {
                 addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             })
             // Past the emergencies, which have a button of their own.
-            val to = when (intent.getStringExtra("part")) { "hotel" -> hotel; "phrases" -> page.getChildAt(more + 1); else -> null }
+            val to = when (intent.getStringExtra("part")) { "hotel" -> hotel; "phrases" -> own; else -> null }
             if (to != null) scroll.post { scroll.scrollTo(0, to.top - dp(4)) }
         }
     }
     private var hotel: View? = null; private var more = 0
+    private var own: LinearLayout? = null
+    private val changed = { fill() }
+
+    private fun Ui.sentence(p: Phrase) = button("") { Big.open(this@PhrasesActivity, p.zh, p.english) }.apply {
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(10)); textSize = 16f * Lens.store.textScale
+        text = android.text.SpannableString("${p.english}\n${p.zh}").apply { setSpan(android.text.style.ForegroundColorSpan(Ui.MUTED), p.english.length, length, 0) }
+    }
+
+    /** What the reader keeps, and the way to add to it. */
+    private fun fill() = with(ui) {
+        own?.apply {
+            removeAllViews()
+            put(text(BankLogic.GROUP, 18f, bold = true))
+            val all = Lens.bank.all
+            if (all.isEmpty()) put(text("Keep the sentences you need. Add your own, or press the star on a sentence in Talk, in Text or shown large.", 15f, Ui.MUTED), 8)
+            for (p in all) put(LinearLayout(context), 8).apply {
+                isBaselineAligned = false
+                addView(sentence(p), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(icon(R.drawable.ic_edit, "Change: ${p.english}") { startActivity(Intent(this@PhrasesActivity, PhraseActivity::class.java).putExtra("en", p.english).putExtra("zh", p.zh)) }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(52), -1).apply { marginStart = dp(8) })
+            }
+            put(pictured("Add a phrase", R.drawable.ic_edit, if (all.isEmpty()) Ui.ACCENT else Ui.RAISED) { startActivity(Intent(this@PhrasesActivity, PhraseActivity::class.java)) }, 8)
+        }
+        Unit
+    }
+    override fun onDestroy() { Lens.bank.watchers -= changed; super.onDestroy() }
     private var stay: EditText? = null
 
     override fun onStart() { super.onStart(); Front.enter() }
@@ -575,7 +606,11 @@ class Big : Activity() {
             if (zh.length <= 60) words.setAutoSizeTextTypeUniformWithConfiguration(24, 72, 2, android.util.TypedValue.COMPLEX_UNIT_SP) else words.textSize = 32f
             page.addView(if (zh.length <= 60) words else ScrollView(this@Big).apply { isFillViewport = true; addView(words) }, LinearLayout.LayoutParams(-1, 0, 1f))
             page.put(text(intent.getStringExtra("en").orEmpty(), 15f, Color.DKGRAY).apply { gravity = Gravity.CENTER })
-            page.put(button("Say it", Ui.ACCENT) { speaker.say(zh, true) }, 16)
+            val say = button("Say it", Ui.ACCENT) { speaker.say(zh, true) }
+            page.put(row().apply {
+                addView(say, LinearLayout.LayoutParams(0, -2, 1f))
+                if (intent.getBooleanExtra("say", true)) addView(star { intent.getStringExtra("en").orEmpty() to zh }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
+            }, 16)
             page.put(button("They answer  点这里说中文") { startActivity(Intent(this@Big, TalkActivity::class.java).putExtra("answer", true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() }, 10)
             page.put(button("Close") { finish() }, 10)
             setContentView(page)

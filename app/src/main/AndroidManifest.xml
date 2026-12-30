@@ -81,6 +81,7 @@
         <activity android:name=".PlacesActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
         <service android:name=".PlaceService" android:exported="false" android:foregroundServiceType="location" />
         <service android:name=".TapeService" android:exported="false" android:foregroundServiceType="microphone|mediaProjection" />
+        <activity android:name=".PhraseActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity android:name=".Big" />
         <activity android:name=".ReplyActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:excludeFromRecents="true" android:taskAffinity="dev.screenlens.lens" android:windowSoftInputMode="stateHidden|adjustResize" />

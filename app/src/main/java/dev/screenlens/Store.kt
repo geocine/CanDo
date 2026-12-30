@@ -73,6 +73,8 @@ class Store(ctx: Context) {
     var rateAt: Long get() = prefs.getLong("rateAt", 0); set(v) = prefs.edit().putLong("rateAt", v).apply()
     var rateTried: Long get() = prefs.getLong("rateTried", 0); set(v) = prefs.edit().putLong("rateTried", v).apply()
     var ownRate: String get() = prefs.getString("ownRate", "")!!; set(v) = prefs.edit().putString("ownRate", v).apply()
+    /** The reader's own phrases, see [Bank]. */
+    var bank: String get() = prefs.getString("bank", "")!!; set(v) = prefs.edit().putString("bank", v).apply()
     var stay: String get() = secret("stay"); set(v) = putSecret("stay", v)
     /** Chinese sentences ticked on the order card. */
     var wishes: Set<String> get() = prefs.getStringSet("wish", emptySet())!!.toSet(); set(v) = prefs.edit().putStringSet("wish", v).apply()
