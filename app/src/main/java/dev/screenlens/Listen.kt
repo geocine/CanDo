@@ -45,8 +45,8 @@ class Far {
                 else if (o.has("final")) { Lens.store.spend(o.optInt("tokens")); end(Outcome(listOf(o.getString("final"), o.optString("other")).map(TextLogic::heard).filter { it.isNotEmpty() }, o.optBoolean("doubt"))) }
                 else lost(o.optString("error"))
             }
-            override fun onFailure(w: WebSocket, t: Throwable, r: Response?) = lost(if (r?.code == 429) "Today's token budget on your home PC is used up." else "Gemini cannot be reached.")
-            override fun onClosing(w: WebSocket, code: Int, reason: String) { w.close(1000, null); lost("Gemini stopped listening.") }
+            override fun onFailure(w: WebSocket, t: Throwable, r: Response?) = lost(if (r?.code == 429) "Today's token budget on your home PC is used up." else "No connection.")
+            override fun onClosing(w: WebSocket, code: Int, reason: String) { w.close(1000, null); lost("The connection was lost.") }
         })
         line = ws
         ws.send(JSONObject().put("lang", lang).put("words", JSONArray(words)).toString()) // waits in line until the connection is there, and so does the sound
@@ -62,7 +62,7 @@ class Far {
                 while (id == turn) {
                     val last = ending; val n = mic.read(piece, 0, piece.size)
                     if (n <= 0) { end(Outcome(emptyList(), false, "The microphone stopped. Try again.")); break }
-                    if (ws.queueSize() > BEHIND) { lost("The connection is too slow for Gemini to listen."); break }
+                    if (ws.queueSize() > BEHIND) { lost("The connection is too slow."); break }
                     ws.send(piece.toByteString(0, n))
                     var sum = 0.0; for (i in 0 until n - 1 step 2) { val v = (piece[i].toInt() and 255 or (piece[i + 1].toInt() shl 8)) / 32768.0; sum += v * v }
                     val loud = (sqrt(sum / (n / 2)) * 8).toFloat().coerceAtMost(1f); here { level(loud) }

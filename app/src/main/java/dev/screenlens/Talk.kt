@@ -38,6 +38,7 @@ class TalkActivity : Activity() {
     private lateinit var rows: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var status: TextView
+    private lateinit var clear: Button
     private lateinit var get: Button
     private lateinit var asks: View // may Gemini listen?
     private lateinit var me: Button
@@ -87,7 +88,9 @@ class TalkActivity : Activity() {
                 status.text = if (Lens.store.talkAi) if (Lens.store.phoneOnly) "Better wording from the AI on this phone. Nothing is sent." else "AI is on: better wording. Each sentence and the two before it go to your AI, about 150 tokens." else "AI is off: the phone translates."
             }
             head.put(if (Lens.llm.usable) head("Talk", book, auto, smart) else head("Talk", book, auto))
-            status = head.put(text("", 15f, Ui.MUTED).apply { minLines = 1; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, 10)
+            status = text("", 15f, Ui.MUTED).apply { minLines = 1; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+            clear = icon(R.drawable.ic_delete, "Clear the conversation") { if (sure) wipe() else ask(true) }.apply { setPadding(0, 0, 0, 0); visibility = View.GONE }
+            head.put(row().apply { addView(status, LinearLayout.LayoutParams(0, -2, 1f)); addView(clear, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(12) }) }, 10)
             get = head.put(button("Download Chinese speech", Ui.ACCENT) {
                 get.isEnabled = false
                 ears.download(Ears.CHINESE) { p -> if (isDestroyed) Unit else if (p.isEmpty()) check() else { status.text = p; get.isEnabled = !p.startsWith("Downloading") } }
@@ -101,14 +104,7 @@ class TalkActivity : Activity() {
             }
             if (Lens.store.talkAi) head.put(brain(), 4)
             rows = column().apply { setPadding(dp(16), dp(8), dp(16), dp(16)) }
-            for ((res, what) in listOf(Pair(R.drawable.ic_mic, "Press I speak and talk in English. Your words appear as you say them."),
-                Pair(R.drawable.ic_edit, "Correct them if needed, then press Send. The phone says it in Chinese."),
-                Pair(R.drawable.ic_talk, "Hold it out and press 请说中文. Their answer comes back in English at once.")))
-                rows.put(row(), 20).apply {
-                    gravity = Gravity.TOP
-                    addView(badge(res, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
-                    addView(text(what, 16f, Ui.MUTED), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
-                }
+            if (!Lens.store.talked) explain() else intro = false
             scroll = ScrollView(context()).apply { addView(rows) }
 
             page = column().apply { setPadding(dp(20), dp(12), dp(20), dp(12)); visibility = View.GONE }
@@ -184,13 +180,15 @@ class TalkActivity : Activity() {
                 if (isDestroyed || ears.listening) return@runOnUiThread
                 val zh = have != null && Ears.CHINESE in have
                 get.isEnabled = true; get.visibility = if (zh || !ears.possible || page.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                val fine = talk.isNotEmpty() // then only what needs doing is said
                 status.text = when {
                     !ready -> "Offline translation is not installed. Download it on the first page, before you fly."
-                    ears.online -> if (gemini) "Ready. Gemini listens, translates and checks." else "Ready. Gemini listens."
+                    ears.online -> if (fine) "" else "Ready."
                     !ears.possible -> "This phone cannot recognise speech offline. Typing still works."
                     have == null -> "Android does not say whether Chinese speech is installed. Try it once in airplane mode."
                     !zh -> "Chinese speech is not on this phone yet. Download it before you fly."
-                    Lens.store.geminiOnly -> if (Lens.llm.online) "Ready. Gemini translates and checks every sentence." else "${away()} The phone translates, less accurately."
+                    Lens.store.geminiOnly -> if (Lens.llm.online) if (fine) "" else "Ready." else "${away()} The phone translates, less accurately."
+                    fine -> ""
                     useAi -> "Ready. Uses AI when online, the phone when not."
                     else -> "Works offline. Nothing is sent."
                 }
@@ -204,11 +202,12 @@ class TalkActivity : Activity() {
     private var mine = true
     private fun paint() {
         val on = ears.listening
+        clear.visibility = if (intro || rows.childCount == 0 || page.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         if (on && mine) { me.text = "Listening…\nTap to finish"; me.contentDescription = null }
         else if (editing && words.text.isNotBlank()) ui.tall(me, "Send", "Translate and say it", R.drawable.ic_sound)
         else if (kept.isNotEmpty() && !editing) ui.tall(me, "Continue", "Not sent yet", R.drawable.ic_edit)
         else ui.tall(me, "I speak", "English", R.drawable.ic_mic)
-        if (on && !mine) { them.text = "说完点这里\nTap to finish"; them.contentDescription = null } else ui.tall(them, "请说中文", "They speak", R.drawable.ic_mic)
+        if (on && !mine) { them.text = "您说完请点这里"; them.contentDescription = null } else ui.tall(them, "请您说中文", "Chinese", R.drawable.ic_mic)
         ui.paint(auto, if (turns) Ui.ACCENT else Ui.RAISED)
         smart.visibility = if (Lens.store.geminiOnly) View.GONE else View.VISIBLE // nothing to choose then
         ui.paint(smart, if (useAi) Ui.ACCENT else Ui.RAISED)
@@ -266,14 +265,14 @@ class TalkActivity : Activity() {
         wants = false
         hideKeys(); speaker.hush(); turn++; awake.touch()
         mine = who; early?.made?.cancel(true); early = null
-        status.text = if (!who && ears.online) "您的声音由 Google Gemini 转成文字 (Google Gemini listens)" else ""
+        status.text = ""
         words.setText(start.trim()); words.hint = "…"; open(false)
         if (who) spoken = true
         title.text = "…"; title.setTextColor(if (who) Ui.ACCENT else Ui.CORAL)
         pulse.background = ui.box(if (who) Ui.ACCENT else Ui.CORAL, 2)
         ears.listen(if (who) Ears.english else Ears.CHINESE, { if (ears.listening && mine == who) { if (early?.text != (start + it).trim()) others.removeAllViews(); words.setText(start + it); words.setSelection(words.text.length) } },
             // Said only once the microphone is on, or the first word is lost.
-            { title.text = if (who) "Speak English now" else "请说中文 (they speak now)"; title.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) }) { t, why ->
+            { title.text = if (who) "Speak English now" else "请您说中文"; title.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) }) { t, why ->
             when {
                 t.isEmpty() -> { if (who && was.isNotEmpty()) edit(was, LOOK) else close(); status.text = why; if (!who && "Download it" in why) get.visibility = View.VISIBLE; if (why == Ears.QUIET) turns = false; paint() }
                 who -> { edit(start + t[0], if (why.isEmpty()) LOOK else "Check it: the end may be missing", t.drop(1).map { start + it }); ahead(true, start + t[0]) }
@@ -291,14 +290,40 @@ class TalkActivity : Activity() {
         begin()
         lateinit var box: LinearLayout
         box = rows.put(card(), 12).apply {
-            put(text(if (guesses.size == 1) "这句对吗？ (Is this right?)" else "您说的是哪一句？ (Which did they say?)", 16f, Ui.WARN, true))
+            put(text(if (guesses.size == 1) "这句对吗？ (Is this right?)" else "您说的是哪一句？ (Which one?)", 16f, Ui.WARN, true))
             guesses.forEach { g -> put(button(g) { rows.removeView(box); said(false, g) }, 10) }
             put(button("不对，再说一遍 (No, again)") { rows.removeView(box); listen(false) }, 10)
         }
         toEnd()
     }
     private var intro = true
-    private fun begin() { if (intro) { intro = false; rows.removeAllViews() } }
+    private fun begin() { if (intro) { intro = false; rows.removeAllViews() }; Lens.store.talked = true; clear.visibility = if (page.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+
+    /** What the page says until the first conversation. After that, only the two people's words are on it: the other person reads along. */
+    private fun explain() = with(ui) {
+        for ((res, what) in listOf(Pair(R.drawable.ic_mic, "Press I speak and talk in English. Your words appear as you say them."),
+            Pair(R.drawable.ic_edit, "Correct them if needed, then press Send. The phone says it in Chinese."),
+            Pair(R.drawable.ic_talk, "Hold it out and press 请您说中文. Their answer comes back in English at once.")))
+            rows.put(row(), 20).apply {
+                gravity = Gravity.TOP
+                addView(badge(res, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+                addView(text(what, 16f, Ui.MUTED), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
+            }
+    }
+
+    private var sure = false // pressed once
+    private val unsure = Runnable { ask(false) }
+    private fun ask(on: Boolean) {
+        sure = on; clear.removeCallbacks(unsure); if (on) clear.postDelayed(unsure, 4_000)
+        ui.paint(clear, if (on) Color.rgb(176, 42, 34) else Ui.RAISED)
+        status.text = if (on) "Press again to clear the conversation." else ""
+    }
+
+    /** Starts afresh for somebody else: nothing said before is shown or sent along any more. My phrases, My trip and words not sent yet stay. */
+    private fun wipe() {
+        ask(false); turn++; speaker.hush(); early?.made?.cancel(true); early = null
+        talk.clear(); cards.clear(); small = {}; rows.removeAllViews(); paint()
+    }
     private fun toEnd() { scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
 
     // ---- translating -------------------------------------------------------------------------------
@@ -310,7 +335,7 @@ class TalkActivity : Activity() {
         val other = Lens.llm.interpret(t, who, before, only = true).first
         if (!who) return Made(other, null, "")
         val c = runCatching { Lens.llm.check(t, other).first }.getOrNull()
-        return Made(other, c?.back, if (c == null) "Gemini could not check this one" else c.wrong)
+        return Made(other, c?.back, if (c == null) "This one could not be checked" else c.wrong)
     }
 
     /** Starts while the reader is still looking, so that Send speaks at once. Only what has been said, not every change to it. */
@@ -352,6 +377,7 @@ class TalkActivity : Activity() {
             val r = if (smart != null) Result.success(smart to false) else runCatching { Lens.interpret(t, who) }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
+                if (line !in talk) return@runOnUiThread // cleared in the meantime
                 val at = rows.indexOfChild(spot); rows.removeView(spot)
                 r.fold({ (other, readyMade) ->
                     if (id == turn) status.text = if (ask != null && smart == null) "No AI answer in time. The simple translator did this one." else ""
@@ -385,6 +411,7 @@ class TalkActivity : Activity() {
             val r = runCatching { ready?.let { runCatching { it.get() }.getOrNull() } ?: make(who, t, before) }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
+                if (line !in talk) return@runOnUiThread // cleared in the meantime
                 val at = rows.indexOfChild(box); rows.removeView(box)
                 r.fold({ m ->
                     line.other = m.other; line.back = m.back; line.wrong = m.wrong; line.by = "Gemini"
@@ -402,8 +429,8 @@ class TalkActivity : Activity() {
     private fun failed(who: Boolean, t: String, old: Said?, why: String?) = with(ui) {
         lateinit var box: LinearLayout
         box = rows.put(card(), 12).apply {
-            put(text((if (who) "You: " else "They: ") + t, 15f, Ui.MUTED))
-            put(text("Not translated: Gemini did not answer.", 16f, Ui.WARN, true), 6)
+            put(text((if (who) "Me: " else "您说: ") + t, 15f, Ui.MUTED))
+            put(text("Not translated: no answer.", 16f, Ui.WARN, true), 6)
             put(text(why.orEmpty(), 14f, Ui.MUTED), 4)
             put(two(button("Try again", Ui.ACCENT) { rows.removeView(box); said(who, t, old) }, button("Phone translation") { rows.removeView(box); said(who, t, old, phone = true) }), 12)
         }
@@ -421,7 +448,8 @@ class TalkActivity : Activity() {
         card.background = if (!safe) ui.box(Ui.PANEL, 20, Ui.WARN) else if (old) ui.box(Ui.PANEL, 20, Ui.LINE) else ui.box(own, 20)
         card.layoutParams = (card.layoutParams as LinearLayout.LayoutParams).apply { marginStart = if (who) 0 else ui.dp(40); marginEnd = if (who) ui.dp(40) else 0 }
     }
-    private fun label(who: Boolean, old: Boolean) = if (who) if (old) "You" else "请看  ·  Show them" else if (old) "They" else "For you"
+    /** The other person reads these, so "you" is them. */
+    private fun label(who: Boolean, old: Boolean) = if (!who) "您说" else if (old) "Me" else "请您看"
 
     /** Returns what to call when the read-back text is known. */
     private fun card(line: Said, byAi: Boolean = false, at: Int = -1): () -> Unit = with(ui) {
@@ -445,7 +473,8 @@ class TalkActivity : Activity() {
             val tools = put(LinearLayout(context), 12)
             // What may be wrong is not kept. Correct it first.
             val star = star { if (line.mine) line.text to line.other else line.other to line.text }
-            fun means() { star.visibility = if (sound(line)) View.VISIBLE else View.GONE; back.text = line.back?.let { if (line.by == "Gemini") "They will understand: $it" else "Rough check: $it" }; by?.text = line.by; back.visibility = if (line.back == null || old) View.GONE else View.VISIBLE
+            var more = false // what they will understand, when the reader asks; Gemini has already compared it
+            fun means() { star.visibility = if (sound(line)) View.VISIBLE else View.GONE; back.text = line.back?.let { if (line.by == "Gemini") "They will understand: $it" else "Rough check: $it" }; by?.text = line.by; back.visibility = if (line.back == null || old || line.by == "Gemini" && sound(line) && !more) View.GONE else View.VISIBLE
                 by?.visibility = if (old || line.by == "Gemini") View.GONE else View.VISIBLE; tools.visibility = if (old) View.GONE else View.VISIBLE
                 val safe = sound(line); val dark = !old && safe // a filled card says "show it", so a doubtful one is not filled
                 side(self, line.mine, old, safe); name.text = if (safe) label(line.mine, old) else if (line.mine) "Check before you show it" else "This may be wrong"; name.setTextColor(if (!safe) Ui.WARN else if (!old) Ui.DARK else if (line.mine) Ui.ACCENT else Ui.CORAL)
@@ -458,7 +487,7 @@ class TalkActivity : Activity() {
             fun shrink() { old = true; means() }
             if (!old) small = ::shrink
             if (at >= 0) { rows.removeView(self); rows.addView(self, at) }
-            big.setOnClickListener { if (old) { small(); old = false; small = ::shrink; means() } }
+            big.setOnClickListener { if (old) { small(); old = false; small = ::shrink } else more = !more; means() }
             tools.apply {
                 isBaselineAligned = false
                 fun add(b: Button) = addView(b.apply { setPadding(dp(4), dp(4), dp(4), dp(4)) }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (childCount > 0) marginStart = dp(8) })
@@ -466,7 +495,7 @@ class TalkActivity : Activity() {
                 if (line.mine) add(icon(R.drawable.ic_big, "Show big") { if (sound(line)) Big.open(this@TalkActivity, line.other, line.text) else Big.open(this@TalkActivity, line.other, "⚠  This may be wrong. Check: ${line.text}", say = false) })
                 add(star)
                 if (Lens.llm.usable && !byAi && TextLogic.phrase(line.text, Lens.known) == null && (line.by.isEmpty() || Lens.store.geminiOnly)) {
-                    val name = if (Lens.store.geminiOnly) "Ask Gemini" else "Ask AI"
+                    val name = "Ask AI"
                     lateinit var better: Button
                     better = button(name) {
                         if (gemini) { better.isEnabled = false; said(line.mine, line.text, line); return@button }
@@ -493,7 +522,7 @@ class TalkActivity : Activity() {
         show
     }
 
-    private companion object { const val LOOK = "Is this right? Tap the words to correct them." }
+    private companion object { const val LOOK = "Is this right?" }
 }
 
 /** Ready-made sentences and emergency numbers. The Chinese is written out in advance, so nothing here depends on a translation. */
@@ -611,7 +640,7 @@ class Big : Activity() {
                 addView(say, LinearLayout.LayoutParams(0, -2, 1f))
                 if (intent.getBooleanExtra("say", true)) addView(star { intent.getStringExtra("en").orEmpty() to zh }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
             }, 16)
-            page.put(button("They answer  点这里说中文") { startActivity(Intent(this@Big, TalkActivity::class.java).putExtra("answer", true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() }, 10)
+            page.put(button("请您点这里说中文") { startActivity(Intent(this@Big, TalkActivity::class.java).putExtra("answer", true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() }, 10)
             page.put(button("Close") { finish() }, 10)
             setContentView(page)
         }
