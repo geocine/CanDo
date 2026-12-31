@@ -12,7 +12,7 @@
 - **Ask:** talk with it about the whole screen, or circle one thing. Get the Chinese to type into a search box or a note, copy it and paste it. Say or type a question, find out what something is, or what to tap next, with a red ring on the real app
 - **Menus and signs:** photograph a menu for dishes, prices and what the restaurant marks as popular, then show the waiter an order card in Chinese
 - **Chat replies:** in WhatsApp, WeChat and others, hold the bubble and choose **Reply** to see the chat in English with suggested answers under it, or say or type what you want in English, then copy the Chinese and paste it
-- **Talk:** your words appear as you speak. Correct them if needed, press **Send**, and they hear Chinese. Their Chinese appears live too and comes back in English at once. Online, Gemini can listen, even in a noisy street. Online, AI words it the way a local would. Without internet, the phone does it
+- **Talk:** your words appear as you speak. Correct them if needed, press **Send**, and they hear Chinese. Their Chinese appears live too and comes back in English at once. Online, Gemini can listen, even in a noisy street. Online, AI words it the way a local would. Without internet, the phone does it. A greeting in Chinese explains it to the other person: hold it out, or tap it to say it. The gear chooses whether Gemini listens
 - **My phrases:** press the star on any sentence to keep it, or add your own by voice or typing. Change, reorder or remove them. They work without internet, and Talk uses your wording when you say one
 - **Recorder:** record a guide or an announcement, or open a voice message or a video, and read it in English while they speak or later. Your home PC hears it, even on a noisy street
 - **English over videos:** choose **Phone sound** in the recorder and play a video in another app. The English appears over it about 3 seconds after each sentence, or translate it all later. Android asks each time, and some apps do not let their sound be recorded
@@ -51,7 +51,7 @@ The recorder needs speech recognition on that PC: an NVIDIA card with 5 GB free,
 | Translate, live labels | Nothing | 0 |
 | Pasted Chinese, phrases, voice typing | Nothing. Speech is recognised on the phone | 0 |
 | Chat reply | Up to 12 messages on the screen and what you want to say | 400 to 550 |
-| Talk, unless you turn off **Use AI** there | That sentence and the two before it | 170 |
+| Talk, unless you turn off **Use AI** in its settings | That sentence and the two before it | 170 |
 | Talk with **Gemini listens in Talk** on | Both voices, while somebody speaks, through your home PC to Google | 4,000 a minute |
 | Talk with **Gemini only** on | The same, and your Chinese once more to check it before it is spoken | 170 to 500 |
 | Pasted English, unless **Use AI** is off | That text | 170 for three sentences |

@@ -91,6 +91,16 @@ class TapeTest {
         assertTrue(all.all { (it.to - it.from) * Cuts.MS <= 9_000 })
     }
 
+    @Test fun `a quiet voice is brought up, and a loud one left alone`() {
+        fun peak(size: Int): Int { val n = Nearer(); val x = ShortArray(Speech.STEP) { if (it % 2 == 0) size.toShort() else (-size).toShort() }; var last = 0; repeat(1500) { last = n.run(x).maxOf { v -> v.toInt() } }; return last }
+        assertEquals(1966.0, peak(100).toDouble(), 60.0); assertEquals(1000.0, peak(10).toDouble(), 5.0); assertEquals(8000, peak(8000)); assertEquals(0, peak(0))
+    }
+
+    @Test fun `a microphone that gives nothing is noticed once, and a quiet room is not one`() {
+        val d = Dead(); assertEquals(1, (1..500).count { d.hear(0f) }); d.again(); assertEquals(1, (1..500).count { d.hear(1 / 32768f) })
+        val r = Dead(); assertFalse((1..500).any { r.hear(if (it % 10 == 0) 6 / 32768f else 0f) })
+    }
+
     @Test fun `only silence while something plays means the app keeps its sound to itself`() {
         val h = TapeLogic.Hush()
         assertFalse((1 until TapeLogic.Hush.LONG).any { h.hear(0f) { true } }) // a quiet scene

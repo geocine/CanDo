@@ -133,7 +133,7 @@ class RecordActivity : androidx.activity.ComponentActivity() {
     }
 
     /** Rebuilds the page only when it is about something else, so what is being read never jumps. */
-    private fun fresh(what: String): Boolean { if (what == drawn) return false; drawn = what; rows.removeAllViews(); bar.removeAllViews(); scroll.scrollTo(0, 0); shown.clear(); tick = null; gist = null; hint = null; translate = null; return true }
+    private fun fresh(what: String): Boolean { if (what == drawn) return false; drawn = what; rows.removeAllViews(); bar.removeAllViews(); scroll.scrollTo(0, 0); shown.clear(); tick = null; gist = null; hint = null; translate = null; search = null; return true }
 
     private fun list(all: List<Triple<Tape, Int, Int>>) {
         title.text = "Recorder"; edit.visibility = View.GONE; bin.visibility = View.GONE; pc.visibility = View.VISIBLE; status.text = taking.ifEmpty { TapeService.trouble }; status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
@@ -188,7 +188,8 @@ class RecordActivity : androidx.activity.ComponentActivity() {
             } else if (had.first != b) { had.second.show(b); shown[b.id] = b to had.second }
         }
         for (id in shown.keys - lines.map { it.id }.toSet()) shown.remove(id)?.let { rows.removeView(it.second.view) }
-        gist?.show(t, bits); hint?.apply { text = if (lines.isNotEmpty()) "" else if (on && TapeService.inside) inside(t.want) else if (on && t.want) "Listening. Each sentence appears here a moment after it is said." else if (on) "Recording only. Turn on English to read it now, or translate it later." else if (bits.isEmpty()) "No speech was found in this recording." else ""; visibility = if (text.isEmpty()) View.GONE else View.VISIBLE }
+        gist?.show(t, bits); hint?.apply { text = if (lines.isNotEmpty()) "" else if (on && TapeService.inside) inside(t.want) else if (on && TapeService.far) "No clear speech yet. Hold the phone closer to whoever speaks." else if (on && t.want) "Listening. Each sentence appears here a moment after it is said." else if (on) "Recording only. Turn on English to read it now, or translate it later." else if (bits.isEmpty()) "No speech was found in this recording." else ""; visibility = if (text.isEmpty()) View.GONE else View.VISIBLE }
+        search?.visibility = if (bits.all { it.state != Bit.WAITING && it.text.isEmpty() }) View.VISIBLE else View.GONE
         translate?.visibility = if (!t.want && left > 0) View.VISIBLE else View.GONE
         if (on && near) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
@@ -199,6 +200,7 @@ class RecordActivity : androidx.activity.ComponentActivity() {
     private var hint: TextView? = null
     private var gist: Gist? = null
     private var translate: View? = null
+    private var search: Button? = null // for speech, where none was found
 
     private fun recording(t: Tape) = with(ui) {
         gist = null; translate = null
@@ -230,6 +232,13 @@ class RecordActivity : androidx.activity.ComponentActivity() {
             put(button("Translate this recording", Ui.ACCENT) { begunLater(t.id) }.apply { minHeight = dp(56) }, 14)
         }
         hint = rows.put(text("", 16f, Ui.MUTED), 12)
+        search = rows.put(button("Look for speech again", Ui.ACCENT) { val b = search ?: return@button
+            b.isEnabled = false; b.text = "Looking…"
+            Lens.work.execute {
+                val n = runCatching { Lens.tapes.search(t.id) }.getOrDefault(0)
+                runOnUiThread { if (n > 0) begunLater(t.id) else if (!isDestroyed) { b.isEnabled = true; b.text = "Look for speech again"; Toast.makeText(this@RecordActivity, "Still no clear speech in it. Listen with Clear voice on.", Toast.LENGTH_LONG).show() } }
+            }
+        }, 12)
         val p = Player(Lens.tapes.playable(t.id).path); player = p
         val at = text("0:00", 14f, Ui.MUTED).apply { fontFeatureSettings = "tnum" }; val all = text(TapeLogic.time(t.ms), 14f, Ui.MUTED).apply { fontFeatureSettings = "tnum" }
         var held = false

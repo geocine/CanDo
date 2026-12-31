@@ -63,12 +63,13 @@ object Task {
     fun clear() { goal = ""; turns.clear() }
 }
 
-/** Our own full-screen pages hide the bubble while any of them is showing. */
+/** Our own full-screen pages. The bubble stays on them, to go from one to the next; only a card held up to somebody is [bare]. */
 object Front {
     private var count = 0
     val showing get() = count > 0
-    fun enter() { count++; Lens.brain.stay(); LensService.instance?.showBubble(false) }
-    fun leave() { if (--count == 0) { LensService.instance?.showBubble(true); Lens.brain.leave() } }
+    var bare = false; set(v) { field = v; LensService.instance?.showBubble() }
+    fun enter() { count++; Lens.brain.stay(); LensService.instance?.covered() }
+    fun leave() { if (--count == 0) { LensService.instance?.uncovered(); Lens.brain.leave() } }
 }
 
 object Lens {

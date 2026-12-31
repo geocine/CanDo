@@ -57,6 +57,30 @@ class Cuts(quick: Boolean = false) {
     companion object { const val BEFORE = 10; const val AFTER = 8; const val LEAST = 6; const val MOST = 470; const val MS = 32 }
 }
 
+/**
+ * Brings quiet sound up for [Speech], which misses a voice across a noisy street otherwise: phones give raw sound at a very low level.
+ * Only for telling speech from noise; what is saved stays as it came. Pure, so it can be tested.
+ */
+class Nearer {
+    private var around = .003f // how loud it is here, quickly up and slowly down
+    private val out = ShortArray(Speech.STEP)
+    fun run(x: ShortArray): ShortArray {
+        var s = 0f; for (v in x) { val a = v / 32768f; s += a * a }
+        val now = kotlin.math.sqrt(s / x.size)
+        around = if (now > around) around + (now - around) * .3f else maxOf(around * .997f, 1e-5f)
+        val gain = (.06f / around).coerceIn(1f, MOST)
+        for (i in x.indices) out[i] = (x[i] * gain).toInt().coerceIn(-32768, 32767).toShort()
+        return out
+    }
+    companion object { const val MOST = 100f }
+}
+
+/** A microphone that works always gives some noise. True once after [LONG] steps of nothing at all. */
+class Dead { private var n = 0
+    fun hear(level: Float): Boolean { if (level > 2 / 32768f) n = 0 else n++; return n == LONG }
+    fun again() { n = 0 }
+    companion object { const val LONG = 60 } }
+
 /** AAC frames one after another, each with its own header. Nothing at the end has to be written, so a dead battery costs the last moment at most. */
 object Adts {
     const val FRAME = 1024
@@ -248,6 +272,8 @@ class Tapes(private val ctx: Context) {
     /** Listen again with the better model at home, to what the phone heard itself or was unsure about. */
     fun again(tape: Long) = db.writableDatabase.execSQL("UPDATE bit SET state=${Bit.WAITING} WHERE tape=$tape AND (heardby=${Bit.PHONE} OR state=${Bit.EMPTY} AND heardby=${Bit.PHONE})")
 
+    /** Looks for speech in a finished recording where none was found. How many sentences there are now. Blocking. */
+    fun search(id: Long): Int { db.writableDatabase.delete("bit", "tape=? AND text='' AND state<>${Bit.WAITING}", arrayOf("$id")); if (bits(id).isEmpty()) Import.rest(id, 0); return bits(id).size }
     fun delete(id: Long) {
         db.writableDatabase.run { beginTransaction(); try { delete("bit", "tape=?", arrayOf("$id")); delete("tape", "id=?", arrayOf("$id")); setTransactionSuccessful() } finally { endTransaction() } }
         indexes.remove(id); folder(id).deleteRecursively()

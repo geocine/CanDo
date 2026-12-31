@@ -82,7 +82,7 @@ class LensService : AccessibilityService() {
             if (i.action == Intent.ACTION_SCREEN_OFF) { closeWheel(); setLive(false); clearOverlay() }
             // Unlocking says so itself; the lock may still be closing at that moment.
             locked = i.action != Intent.ACTION_USER_PRESENT && isLocked()
-            showBubble(!Front.showing)
+            showBubble()
             main.removeCallbacks(unlocked)
             if (locked && i.action != Intent.ACTION_SCREEN_OFF) main.postDelayed(unlocked, 1000)
         }
@@ -93,7 +93,7 @@ class LensService : AccessibilityService() {
         override fun run() {
             if (!getSystemService(PowerManager::class.java).isInteractive) return // turning the screen on starts this again
             locked = isLocked()
-            if (locked) main.postDelayed(this, 1000) else showBubble(!Front.showing)
+            if (locked) main.postDelayed(this, 1000) else showBubble()
         }
     }
 
@@ -154,7 +154,7 @@ class LensService : AccessibilityService() {
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             current = pkg
             if (pkg == TripLogic.WECHAT) mini = TripLogic.mini(e.className?.toString().orEmpty(), mini)
-            if (locked && !isLocked()) { locked = false; showBubble(!Front.showing) } // in case the unlock was not announced
+            if (locked && !isLocked()) { locked = false; showBubble() } // in case the unlock was not announced
         }
         if (pkg == packageName && e.className?.startsWith("dev.screenlens.Lens") == true) { clearOverlay(); return }
         if (!live) { if (moved(e)) clearOverlay(); return } // a ring must never sit on a screen that moved
@@ -277,7 +277,7 @@ class LensService : AccessibilityService() {
             clearOverlay()
             bubble?.visibility = View.INVISIBLE; caption?.show(false)
             main.postDelayed({
-                takeScreenshot(Display.DEFAULT_DISPLAY, Lens.grab, callback { b, e -> showBubble(!Front.showing); done(b, e) })
+                takeScreenshot(Display.DEFAULT_DISPLAY, Lens.grab, callback { b, e -> showBubble(); done(b, e) })
             }, 100)
         }
     }
@@ -363,7 +363,7 @@ class LensService : AccessibilityService() {
                     main.postDelayed({ capture(attempt + 1, reply) }, 350)
                     return@callback
                 }
-                showBubble(!Front.showing)
+                showBubble()
                 if (b == null) { toast("Could not read this screen (error $error)"); return@callback }
                 val app = front() ?: current; val alone = alone()
                 Lens.work.execute {
@@ -473,8 +473,17 @@ class LensService : AccessibilityService() {
         main.postDelayed({ if (overlay === o) clearOverlay() }, 10_000)
     }
 
-    fun showBubble(on: Boolean) { if (!on) closeWheel(); if (!on && live) clearOverlay() // labels for the app behind do not belong on our own page
-        bubble?.visibility = if (on && !locked) View.VISIBLE else View.INVISIBLE; caption?.show(on && !locked) }
+    /** One of our own pages opened: labels for the app behind do not belong on it. */
+    fun covered() { closeWheel(); if (live) clearOverlay(); showBubble() }
+
+    /** The last of them closed. The app behind may say nothing about being in front again, so live labels look for themselves. */
+    fun uncovered() { showBubble(); if (live) schedule(300) }
+
+    fun showBubble() {
+        if (locked) closeWheel()
+        bubble?.visibility = if (locked || Front.bare) View.INVISIBLE else View.VISIBLE
+        caption?.show(!locked && !Front.showing)
+    }
 
     fun forget() { revision++; frames.clear() }
     fun renamed(zh: String, en: String) = frames.renamed(zh, en)
@@ -502,7 +511,7 @@ class LensService : AccessibilityService() {
         val size = (50 * resources.displayMetrics.density).toInt()
         val p = params(size, size, 0)
         bubble = Bubble(p).also { it.settle(); runCatching { wm.addView(it, p) } } // Android may have ended this connection already; the next one adds it again
-        showBubble(!Front.showing)
+        showBubble()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -518,14 +527,14 @@ class LensService : AccessibilityService() {
         if (acts.size == 1) return act(acts[0])
         val w = Wheel(this, acts, live, b.p.x + b.p.width / 2f, b.p.y + b.p.height / 2f, b.room.x + b.p.width, b.room.y + b.p.height,
             { startActivity(Intent(this, SettingsActivity::class.java).putExtra("wheel", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) }) { closeWheel(); it?.let(::act) }
-        if (runCatching { wm.addView(w, params(b.room.x + b.p.width, b.room.y + b.p.height, 0)) }.isSuccess) wheel = w
+        if (runCatching { wm.addView(w, params(b.room.x + b.p.width, b.room.y + b.p.height, 0)) }.isSuccess) wheel = w else toast("Android has disconnected the bubble. Turn CanDo off and on again in Accessibility settings.")
     }
 
     private fun act(a: Act) {
         fun go(c: Class<*>, part: String? = null) = startActivity(Intent(this, c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (c == PhrasesActivity::class.java || c == SettingsActivity::class.java) { addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK); putExtra("part", part) } })
         when (a) {
             Act.LIVE -> { setLive(!live); toast(if (live) "Live labels on. Hold the bubble to stop." else "Live labels off") }
-            Act.REPLY -> capture(reply = true)
+            Act.REPLY -> if (Front.showing) toast("Open the chat first, then choose Reply.") else capture(reply = true)
             Act.SHOT -> shoot()
             Act.TALK -> go(TalkActivity::class.java)
             Act.CAMERA -> go(CameraActivity::class.java)
@@ -544,7 +553,7 @@ class LensService : AccessibilityService() {
     private fun shoot() {
         bubble?.visibility = View.INVISIBLE
         main.postDelayed({ if (!performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)) toast("This phone did not take a screenshot.") }, 150)
-        main.postDelayed({ showBubble(!Front.showing) }, 1_200)
+        main.postDelayed({ showBubble() }, 1_200)
     }
 
     @SuppressLint("ViewConstructor")
@@ -616,7 +625,7 @@ class LensService : AccessibilityService() {
                         move(startX + (e.rawX - downX).toInt(), startY + (e.rawY - downY).toInt())
                     }
                 }
-                MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (held) wheel?.release() else if (!dragging) capture() }
+                MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (held) wheel?.release() else if (!dragging) { if (Front.showing) { held(this); wheel?.release() } else capture() } } // our own page is in English already: the choices instead
                 MotionEvent.ACTION_CANCEL -> { removeCallbacks(hold); if (held) closeWheel() }
             }
             return true

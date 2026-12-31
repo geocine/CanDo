@@ -40,11 +40,10 @@ class TalkActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var clear: Button
     private lateinit var get: Button
-    private lateinit var asks: View // may Gemini listen?
     private lateinit var me: Button
     private lateinit var them: Button
     private lateinit var auto: Button
-    private lateinit var smart: Button
+    private lateinit var gear: Button
     private val useAi get() = (Lens.store.talkAi || Lens.store.geminiOnly) && Lens.llm.usable
     /** Gemini alone, however long it takes. Without internet the phone does it, and the line says so. */
     private val gemini get() = Lens.store.geminiOnly && Lens.llm.online
@@ -83,12 +82,9 @@ class TalkActivity : Activity() {
             val head = column().apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }
             val book = icon(R.drawable.ic_people, "Phrases") { startActivity(Intent(this@TalkActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) }
             auto = icon(R.drawable.ic_turns, "Take turns") { turns = !turns; Lens.store.turns = turns; paint(); status.text = if (turns) "Taking turns: after each translation, the other person's turn starts by itself." else "Taking turns is off." }
-            smart = icon(R.drawable.ic_spark, "Use AI") {
-                Lens.store.talkAi = !Lens.store.talkAi; paint()
-                status.text = if (Lens.store.talkAi) if (Lens.store.phoneOnly) "Better wording from the AI on this phone. Nothing is sent." else "AI is on: better wording. Each sentence and the two before it go to your AI, about 150 tokens." else "AI is off: the phone translates."
-            }
+            gear = icon(R.drawable.ic_settings, "Talk settings") { quit(); options() }
             clear = icon(R.drawable.ic_delete, "Clear the conversation") { if (sure) wipe() else ask(true) }.apply { visibility = View.GONE }
-            head.put(if (Lens.llm.usable) head("Talk", clear, book, auto, smart) else head("Talk", clear, book, auto)).apply {
+            head.put(head("Talk", clear, book, auto, gear)).apply {
                 (getChildAt(1) as TextView).apply { maxLines = 1; gravity = Gravity.CENTER_VERTICAL; layoutParams.height = dp(48); setAutoSizeTextTypeUniformWithConfiguration(10, (24 * Lens.store.textScale).toInt().coerceAtLeast(11), 1, android.util.TypedValue.COMPLEX_UNIT_SP) } // five buttons leave it little room
             }
             status = text("", 15f, Ui.MUTED).apply { minLines = 1; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -97,16 +93,9 @@ class TalkActivity : Activity() {
                 get.isEnabled = false
                 ears.download(Ears.CHINESE) { p -> if (isDestroyed) Unit else if (p.isEmpty()) check() else { status.text = p; get.isEnabled = !p.startsWith("Downloading") } }
             }).apply { visibility = View.GONE }
-            asks = head.put(card()).apply {
-                put(text("Let Gemini listen?", 18f, bold = true))
-                put(text("It hears both of you better, even in a noisy street. Your voices go through your home PC to Google, for about 1 cent a minute. Without internet, this phone listens.", 15f, Ui.MUTED), 6)
-                fun choose(who: Int) { Lens.store.hearing = who; asks.visibility = View.GONE; check() }
-                put(two(button("Use Gemini", Ui.ACCENT) { choose(Store.GEMINI) }, button("Only this phone") { choose(Store.HERE) }), 12)
-                visibility = View.GONE
-            }
             if (Lens.store.talkAi) head.put(brain(), 4)
             rows = column().apply { setPadding(dp(16), dp(8), dp(16), dp(16)) }
-            if (!Lens.store.talked) explain() else intro = false
+            greet(); if (!Lens.store.talked) explain()
             scroll = ScrollView(context()).apply { addView(rows) }
 
             page = column().apply { setPadding(dp(20), dp(12), dp(20), dp(12)); visibility = View.GONE }
@@ -160,7 +149,7 @@ class TalkActivity : Activity() {
 
     private fun context(): Context = this
 
-    override fun onStart() { super.onStart(); Front.enter(); shown = true; awake.touch(); check(); look(ask = true) }
+    override fun onStart() { super.onStart(); Front.enter(); shown = true; awake.touch(); check(); look() }
     override fun onStop() { super.onStop(); Front.leave(); shown = false; turn++; awake.close(); quit(); speaker.hush() }
     override fun onDestroy() { ears.close(); speaker.close(); desk.shutdownNow(); super.onDestroy() }
     @Deprecated("Deprecated in Java") override fun onBackPressed() { if (page.visibility == View.VISIBLE) { if (fixing == null && (editing || mine)) park(); ears.cancel(); close() } else @Suppress("DEPRECATION") super.onBackPressed() }
@@ -168,11 +157,10 @@ class TalkActivity : Activity() {
     private fun hideKeys() { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(words.windowToken, 0); words.clearFocus() }
     private fun keyboard() { words.requestFocus(); words.setSelection(words.text.length); words.post { getSystemService(InputMethodManager::class.java).showSoftInput(words, 0) } }
 
-    /** Can the home PC pass speech on to Gemini right now? Asked before anybody speaks, so nobody waits for it.
-     * [ask]: the page was just opened. The question about Gemini is the reader's, so it never comes up once two people are talking. */
-    private fun look(ask: Boolean = false) {
-        if (!Lens.home.allowed || Lens.store.hearing == Store.HERE) return
-        Thread { val had = Lens.home.listens; Lens.home.look(); runOnUiThread { if (!isDestroyed) { if (ask && Lens.home.listens && Lens.store.hearing == 0 && page.visibility != View.VISIBLE && (intro || rows.childCount == 0) && !intent.getBooleanExtra("answer", false)) asks.visibility = View.VISIBLE; if (had != Lens.home.listens && !editing) check() } } }.start()
+    /** Can the home PC pass speech on to Gemini right now? Asked before anybody speaks, so nobody waits for it. */
+    private fun look() {
+        if (!Lens.home.allowed || Lens.store.hearing != Store.GEMINI) return
+        Thread { val had = Lens.home.listens; Lens.home.look(); runOnUiThread { if (!isDestroyed) { if (had != Lens.home.listens && !editing) check() } } }.start()
     }
 
     /** Asks both parts, then says one thing. */
@@ -212,15 +200,34 @@ class TalkActivity : Activity() {
         else ui.tall(me, "I speak", "English", R.drawable.ic_mic)
         if (on && !mine) { them.text = "您说完请点这里"; them.contentDescription = null } else ui.tall(them, "请您说中文", "Chinese", R.drawable.ic_mic)
         ui.paint(auto, if (turns) Ui.ACCENT else Ui.RAISED)
-        smart.visibility = if (Lens.store.geminiOnly) View.GONE else View.VISIBLE // nothing to choose then
-        ui.paint(smart, if (useAi) Ui.ACCENT else Ui.RAISED)
+        gear.visibility = if (Lens.home.allowed || wording) View.VISIBLE else View.GONE // nothing to choose then
+    }
+
+    /** With Gemini alone there is nothing to choose: it words everything. */
+    private val wording get() = Lens.llm.usable && !Lens.store.geminiOnly
+
+    /** Who listens and who words it. Kept off the page itself, where the other person would read it. */
+    private fun options() = with(ui) {
+        val d = android.app.Dialog(this@TalkActivity)
+        val box = card().apply {
+            put(text("Talk settings", 20f, bold = true))
+            if (Lens.home.allowed) put(switch("Gemini listens", { Lens.store.hearing == Store.GEMINI },
+                { "Hears both of you better, even in a noisy street. Your voices go through your home PC to Google, for about 1 cent a minute. Without internet, this phone listens." }) { Lens.store.hearing = if (it) Store.GEMINI else Store.HERE; look() }, 16)
+            if (wording) put(switch("Use AI", { Lens.store.talkAi },
+                { if (!Lens.store.talkAi) "Off: the phone translates." else if (Lens.store.phoneOnly) "Better wording from the AI on this phone. Nothing is sent." else "Better wording. Each sentence and the two before it go to your AI, about 150 tokens." }) { Lens.store.talkAi = it }, 16)
+            put(button("Done") { d.dismiss() }, 16)
+        }
+        d.setContentView(ScrollView(context()).apply { addView(box) })
+        d.window?.setBackgroundDrawable(null); d.window?.setLayout(resources.displayMetrics.widthPixels - dp(32), -2)
+        d.setOnDismissListener { if (!isDestroyed) { paint(); check() } }
+        d.show()
     }
 
     // ---- the words that fill the page --------------------------------------------------------------
 
     private var wants = false // the keyboard, as soon as the words have settled
     private fun open(edit: Boolean) {
-        editing = edit; page.visibility = View.VISIBLE; scroll.visibility = View.GONE; get.visibility = View.GONE; asks.visibility = View.GONE
+        editing = edit; page.visibility = View.VISIBLE; scroll.visibility = View.GONE; get.visibility = View.GONE
         pulse.visibility = if (edit) View.GONE else View.VISIBLE; pulse.scaleX = .02f
         again.visibility = if (edit && fixing?.mine != false && (ears.possible || ears.online)) View.VISIBLE else View.GONE
         others.removeAllViews()
@@ -299,8 +306,18 @@ class TalkActivity : Activity() {
         }
         toEnd()
     }
-    private var intro = true
-    private fun begin() { if (intro) { intro = false; rows.removeAllViews() }; Lens.store.talked = true; asks.visibility = View.GONE; clear.visibility = if (page.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+    private var intro = true // nothing has been said yet, so the greeting is there
+    private fun begin() { if (intro) { intro = false; rows.removeAllViews() }; Lens.store.talked = true; clear.visibility = if (page.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+
+    /** Before the first words: tells a stranger what this is and what to do. Touched, the phone says it. */
+    private fun greet() = with(ui) {
+        intro = true
+        rows.put(tile { quit(); val id = ++turn; speaker.say(HELLO, true) { if (turns && shown && intro && id == turn && !editing) listen(false) } }).apply {
+            put(text(HELLO, 26f))
+            put(text("Hello! I don’t speak Chinese, so let’s talk with this translator. Before you speak, press the “请您说中文” button, then talk to the phone. Thank you!", 15f, Ui.MUTED), 10)
+            put(row().apply { addView(badge(R.drawable.ic_sound, 40), LinearLayout.LayoutParams(dp(40), dp(40))); addView(text("Tap to say it", 16f, Ui.ACCENT, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) }) }, 14)
+        }
+    }
 
     /** What the page says until the first conversation. After that, only the two people's words are on it: the other person reads along. */
     private fun explain() = with(ui) {
@@ -325,7 +342,7 @@ class TalkActivity : Activity() {
     /** Starts afresh for somebody else: nothing said before is shown or sent along any more. My phrases, My trip and words not sent yet stay. */
     private fun wipe() {
         ask(false); turn++; speaker.hush(); early?.made?.cancel(true); early = null
-        talk.clear(); cards.clear(); small = {}; rows.removeAllViews(); paint()
+        talk.clear(); cards.clear(); small = {}; rows.removeAllViews(); greet(); paint()
     }
     private fun toEnd() { scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
 
@@ -525,7 +542,8 @@ class TalkActivity : Activity() {
         show
     }
 
-    private companion object { const val LOOK = "Is this right?" }
+    private companion object { const val LOOK = "Is this right?"
+        const val HELLO = "您好！我不会说中文，我们用这个翻译说话吧。您说话前点一下“请您说中文”按钮，对着手机说就行。谢谢！" }
 }
 
 /** Ready-made sentences and emergency numbers. The Chinese is written out in advance, so nothing here depends on a translation. */
@@ -649,8 +667,8 @@ class Big : Activity() {
         }
         if (s == null && intent.getBooleanExtra("say", true)) speaker.say(zh, true)
     }
-    override fun onStart() { super.onStart(); Front.enter() }
-    override fun onStop() { super.onStop(); Front.leave(); speaker.hush(); awake.close() }
+    override fun onStart() { super.onStart(); Front.enter(); Front.bare = true }
+    override fun onStop() { super.onStop(); Front.bare = false; Front.leave(); speaker.hush(); awake.close() }
     override fun onDestroy() { speaker.close(); super.onDestroy() }
 
     companion object {

@@ -44,7 +44,7 @@ class TapeService : Service() {
     /** [consent]: what Android gave when the reader allowed the sound of this phone. Without it, the microphone. */
     private fun begin(live: Boolean, consent: Intent?) {
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("tape", "Recording", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
-        trouble = ""; paused = false; over = false; ms = 0; level = 0f; inside = consent != null
+        trouble = ""; paused = false; over = false; far = false; ms = 0; level = 0f; inside = consent != null
         var source: MediaProjection? = null
         try {
             if (consent == null) startForeground(1, notice(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -61,33 +61,50 @@ class TapeService : Service() {
         tell()
     }
 
+    /** The ways to open the microphone. First flat sound at a known level and without noise removal: what speech models are trained on. The others are for phones that give nothing that way. */
+    private val ways = listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.CAMCORDER)
+    @Suppress("MissingPermission")
+    private fun open(way: Int, room: Int) = AudioRecord(way, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, room)
+
     @Suppress("MissingPermission") // asked for in begin
     private fun run(id: Long, source: MediaProjection?, live: Boolean) {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
         val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cando:tape").apply { setReferenceCounted(false); acquire(12 * 3_600_000L) }
         val audio = getSystemService(AudioManager::class.java)
         var mic: AudioRecord? = null; var chain: Chain? = null
+        var way = 0; var silenced = false; val dead = Dead(); var mute = false; var since = 0
         val watch = object : AudioManager.AudioRecordingCallback() {
-            override fun onRecordingConfigChanged(c: MutableList<AudioRecordingConfiguration>) { say(if (c.any { it.clientAudioSessionId == mic?.audioSessionId && it.isClientSilenced }) "Another app is using the microphone, so this is silent now." else "") }
+            override fun onRecordingConfigChanged(c: MutableList<AudioRecordingConfiguration>) { silenced = c.any { it.clientAudioSessionId == mic?.audioSessionId && it.isClientSilenced }; say(if (silenced) "Android keeps the microphone silent: another app is using it, or microphone access is off in quick settings." else "") }
         }
         try {
-            // Flat sound at a known level and without noise removal: what speech models are trained on.
             val room = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE * 2) // a second, for when the phone is busy
-            mic = if (source == null) AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, room)
+            mic = if (source == null) open(ways[0], room)
             else AudioRecord.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(room)
                 .setAudioPlaybackCaptureConfig(AudioPlaybackCaptureConfiguration.Builder(source).addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).excludeUid(applicationInfo.uid).build()).build()
             check(mic.state == AudioRecord.STATE_INITIALIZED)
-            chain = Chain(id, quick = source != null && live); val pcm = ShortArray(Chain.BLOCK); val hush = TapeLogic.Hush(); var closed = false
+            chain = Chain(id, quick = live); val pcm = ShortArray(Chain.BLOCK); val hush = TapeLogic.Hush(); var closed = false
             if (source == null) audio.registerAudioRecordingCallback(watch, Lens.main)
             mic.startRecording(); check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             var step = 0
             while (!over) {
-                if (paused) { if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { mic.stop(); lock.release() }; level = 0f; speaking = false; Thread.sleep(80); continue }
-                if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) { lock.acquire(12 * 3_600_000L); mic.startRecording() }
+                val ear = mic!!
+                if (paused) { if (ear.recordingState == AudioRecord.RECORDSTATE_RECORDING) { ear.stop(); lock.release() }; level = 0f; speaking = false; Thread.sleep(80); continue }
+                if (ear.recordingState != AudioRecord.RECORDSTATE_RECORDING) { lock.acquire(12 * 3_600_000L); ear.startRecording() }
                 var n = 0
-                while (n < pcm.size) { val r = mic.read(pcm, n, pcm.size - n); check(r > 0); n += r }
+                while (n < pcm.size) { val r = ear.read(pcm, n, pcm.size - n); check(r > 0); n += r }
                 chain.feed(pcm); level = chain.level; speaking = chain.speaking
                 if (source != null) { val c = hush.hear(chain.level) { audio.isMusicActive }; if (c != closed) { closed = c; say(if (c) SHUT else "") } }
+                else if (mute && chain.level > 2 / 32768f) { mute = false; dead.again(); say("") }
+                else if (dead.hear(chain.level) && !silenced) {
+                    if (++way < ways.size) {
+                        android.util.Log.i("CanDo", "microphone gives nothing, way $way")
+                        val other = runCatching { open(ways[way], room).also { check(it.state == AudioRecord.STATE_INITIALIZED) } }.getOrNull()
+                        if (other != null) { runCatching { ear.stop() }; ear.release(); mic = other; other.startRecording(); check(other.recordingState == AudioRecord.RECORDSTATE_RECORDING) }
+                        dead.again()
+                    } else { mute = true; say(MUTE) }
+                }
+                since = if (speaking) 0 else since + 1
+                if ((since >= FAR) != far) { far = !far; Lens.main.post { tell() } }
                 step++; ms = step * Cuts.MS.toLong()
                 if (step % 300 == 0) { // about every ten seconds
                     if (filesDir.usableSpace < 200_000_000) { say("The phone is nearly full, so the recording was stopped and saved."); break }
@@ -134,6 +151,10 @@ class TapeService : Service() {
         /** It hears this phone, not the microphone. */
         @Volatile var inside = false; private set
         @Volatile var trouble = ""
+        /** Sound, but nobody speaking for some time: perhaps too far away. */
+        @Volatile var far = false; private set
+        private const val FAR = 625 // 20 seconds
+        const val MUTE = "The microphone gives only silence. Check that microphone access is on in Android’s quick settings, and that no call is running."
         const val SHUT = "Only silence comes through. The video is muted, or this app does not let its sound be recorded. Then try the microphone, with the speaker on."
         @Volatile private var over = false
         val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
@@ -151,7 +172,7 @@ class Chain(private val id: Long, quick: Boolean = false) {
     private val desk = java.util.concurrent.Executors.newSingleThreadExecutor() // writing to disk can take a moment, and the microphone does not wait
     private val big = Aac(Lens.tapes.raw(id), Tapes.RATE, 96_000, desk); private val small = try { Aac(Lens.tapes.small(id), Tapes.RATE / 3, 32_000, desk) } catch (e: Exception) { big.close(); throw e }
     private val ear = runCatching { Speech(Lens.speech) }.getOrNull() // the sound is saved with or without it
-    private val cuts = Cuts(quick); private val third = Third(); private val low = ShortArray(Speech.STEP)
+    private val near = Nearer(); private val cuts = Cuts(quick); private val third = Third(); private val low = ShortArray(Speech.STEP)
     var level = 0f; private set
     var speaking = false; private set
 
@@ -159,7 +180,7 @@ class Chain(private val id: Long, quick: Boolean = false) {
     fun feed(pcm: ShortArray) {
         big.feed(pcm, pcm.size)
         third.run(pcm, low); small.feed(low, low.size)
-        val p = ear?.hear(low) ?: if (level > .02f) 1f else 0f; cut(cuts.hear(p))
+        val p = ear?.hear(near.run(low)) ?: if (level > .02f) 1f else 0f; cut(cuts.hear(p))
         var loud = 0; for (v in low) loud = maxOf(loud, kotlin.math.abs(v.toInt()))
         level = loud / 32768f; speaking = p > .5f || cuts.speaking
     }
@@ -191,9 +212,9 @@ object Import {
         try {
             part.writeBytes(Lens.tapes.index(id).run { slice(from, refresh().ms + 1000) })
             if (part.length() == 0L) return
-            val ear = Speech(Lens.speech); val cuts = Cuts()
+            val ear = Speech(Lens.speech); val near = Nearer(); val cuts = Cuts()
             fun add(c: Cuts.Cut?) { if (c != null) Lens.tapes.add(id, from + c.from * Cuts.MS, from + c.to * Cuts.MS) }
-            read({ it.setDataSource(part.path) }, Tapes.RATE / 3, Speech.STEP, {}) { add(cuts.hear(ear.hear(it))) }
+            read({ it.setDataSource(part.path) }, Tapes.RATE / 3, Speech.STEP, {}) { add(cuts.hear(ear.hear(near.run(it)))) }
             add(cuts.end())
         } finally { part.delete() }
     }
