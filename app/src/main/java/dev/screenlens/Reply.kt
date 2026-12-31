@@ -23,10 +23,16 @@ object Chat {
     var shot: Shot? = null
     var read: List<Line>? = null // the text on it, when it was read already
     var about = ""
+    var go = false // suggest at once
+    /** What the AI said the messages mean, so changing to the whole screen and back costs nothing. */
+    val meant = HashMap<String, String>()
 }
 
+/** From one view of the screen to the other, or back to the app, without anything sliding. */
+@Suppress("DEPRECATION") fun Activity.still() = overridePendingTransition(0, 0)
+
 /** The chat with English on it, and answers in Chinese to paste. Nothing is typed or sent in the chat app. */
-class ReplyActivity : Activity() {
+class ReplyActivity : Activity(), Frozen {
     private val ui by lazy { Ui(this) }
     private val speaker by lazy { Speaker(this) }
     private lateinit var said: TextView
@@ -37,6 +43,9 @@ class ReplyActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var sheet: View
     private lateinit var suggest: Button
+    private lateinit var get: Button // the AI for this phone
+    private var shot: Shot? = null
+    private var lines: List<Line>? = null // everything on the screen, before it was put together as messages
     private var messages: List<Line> = emptyList()
     private var answered = "" // the message the answers on the page are for
     private var understood = false // the AI has said what the messages mean; that is asked and paid for once
@@ -53,17 +62,21 @@ class ReplyActivity : Activity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        open = true; Lens.llm.wake()
         val shot = Chat.shot ?: Lens.pending.takeIf { intent.getBooleanExtra("screen", false) }
         val read = Chat.read; val about = if (Chat.shot == null) "" else Chat.about // from the wheel nothing was picked
-        Chat.shot = null; Chat.read = null; Lens.pending = null; Chat.about = ""
+        val go = Chat.go || read == null
+        if (Chat.shot == null) Chat.meant.clear()
+        Chat.shot = null; Chat.read = null; Lens.pending = null; Chat.about = ""; Chat.go = false; this.shot = shot
         with(ui) {
             val page = column().apply { setPadding(dp(16), dp(12), dp(16), dp(32)) }
-            page.put(head("Reply"))
+            page.put(if (shot == null) head("Reply") else head("Reply", icon(R.drawable.ic_big, "Whole screen in English") { whole() }))
             said = page.put(text("", 15f).apply { setTextIsSelectable(true) }, 10)
             warn = page.put(text("", 15f, Ui.DARK, bold = true).apply { background = box(Ui.WARN, 12); setPadding(dp(14), dp(10), dp(14), dp(10)) })
             results = page.put(column(), 10)
             note = page.put(text(if (Lens.store.phoneOnly) "Nothing is sent. The AI on this phone writes it." else "This sends the messages on the screen to your AI. Phone and card numbers are hidden, but names are not.", 14f, Ui.MUTED), 10)
             suggest = page.put(pictured("Suggest replies", R.drawable.ic_spark) { write("") }, 12); buttons += suggest
+            get = page.put(button("") { note.text = Lens.brain.download() ?: "It downloads on Wi-Fi, about 2.5 GB. After that, suggestions also work without internet."; offer(true) }, 10); get.visibility = View.GONE
             page.put(text("Or say it yourself", 14f, Ui.MUTED), 20)
             buttons += page.put(mic.button, 8)
             say = page.put(style(EditText(this@ReplyActivity)).apply {
@@ -96,7 +109,7 @@ class ReplyActivity : Activity() {
         arrange()
         fill(said, ""); fill(warn, "")
         if (shot == null) { view.visibility = View.GONE; note.text = "Open the chat, hold the bubble and choose Reply again." }
-        else { view.show(shot.bitmap); read(shot, read, about) }
+        else { view.show(shot.bitmap); read(shot, read, about, go) }
     }
 
     /** The chat above the answers, or beside them when the phone lies on its side. */
@@ -109,13 +122,16 @@ class ReplyActivity : Activity() {
     override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); arrange() }
 
     /** Finds the messages and puts English on them. From the wheel it also suggests answers at once; speaking or typing in the meantime comes first. */
-    private fun read(s: Shot, ready: List<Line>?, about: String) {
-        val now = round; val atOnce = ready == null
+    private fun read(s: Shot, ready: List<Line>?, about: String, atOnce: Boolean) {
+        val now = round
         if (atOnce) { suggest.isEnabled = false; note.text = "Reading the screen…" }
         Lens.work.execute {
-            val found = runCatching { TextLogic.messages(ready ?: Lens.readAll(s), s.bitmap.width, s.bitmap.height) }.getOrDefault(emptyList())
+            val all = ready ?: runCatching { Lens.readAll(s) }.getOrDefault(emptyList())
+            val found = runCatching { TextLogic.messages(all, s.bitmap.width, s.bitmap.height) }.getOrDefault(emptyList())
+            found.forEach { m -> Chat.meant[m.text]?.let { m.english = it; m.source = Source.AI } }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
+                lines = all; understood = found.any { TextLogic.hasHan(it.text) } && found.all { !TextLogic.hasHan(it.text) || it.text in Chat.meant }
                 messages = found; view.lines = found; view.follow = found.lastOrNull()
                 if (about.isNotEmpty()) found.firstOrNull { it.side == Side.THEM && about in it.text }.let { m -> Chat.about = m?.text ?: about; view.pick(m); picked(quietly = true) }
                 if (atOnce && now == round) {
@@ -123,7 +139,7 @@ class ReplyActivity : Activity() {
                     if (say.text.isBlank()) { if (found.isEmpty()) note.text = "No messages could be read here. Say or type what you want to say." else write("", quietly = true) }
                 }
             }
-            byPhone(found, cloud = atOnce && Lens.geminiOnly(s.app, s.alone))
+            byPhone(found, cloud = atOnce && Lens.geminiOnly(s.app, s.alone) && Lens.llm.ready)
         }
     }
 
@@ -154,14 +170,29 @@ class ReplyActivity : Activity() {
         understood = true
         meant.forEach { (n, en) -> l.getOrNull(n - 1)?.takeIf { TextLogic.hasHan(it.text) }?.let {
             val sure = TextLogic.sameNot(it.text, en) && TextLogic.numbersKept(it.text, en) && !TextLogic.inventsNumbers(it.text, en)
-            it.english = if (sure) en else Lens.DOUBT + en; it.source = Source.AI
+            it.english = if (sure) en else Lens.DOUBT + en; it.source = Source.AI; Chat.meant[it.text] = it.english!!
         } }
         view.invalidate(); if (view.selected.isNotEmpty()) picked(quietly = true)
     }
 
-    override fun onStart() { super.onStart(); Front.enter() }
-    override fun onStop() { super.onStop(); Front.leave(); mic.stop(); speaker.hush() }
-    override fun onDestroy() { mic.close(); speaker.close(); super.onDestroy() }
+    override fun onStart() { super.onStart(); Front.frozen = this; Front.enter() }
+    override fun onStop() { super.onStop(); if (Front.frozen === this) Front.frozen = null; Front.leave(); mic.stop(); speaker.hush() }
+    override fun away() { finish(); still() }
+    override fun toReply() { if (suggest.isEnabled) write("") }
+
+    /** The same picture with everything on it in English, in the place of this page. */
+    private fun whole() {
+        Lens.pending = shot ?: return; Chat.read = lines
+        startActivity(android.content.Intent(this, LensActivity::class.java)); finish(); still()
+    }
+
+    /** Without internet, suggestions need the AI for this phone. If it is not here, it can be had. */
+    private fun offer(on: Boolean) = Lens.work.execute {
+        val b = Lens.brain; if (on) b.settle(); val p = if (b.installed) null else b.progress()
+        runOnUiThread { if (!isDestroyed) { get.visibility = if (on && !b.installed) View.VISIBLE else View.GONE; get.isEnabled = p == null; get.text = if (p == null) "Get the AI for this phone (2.5 GB, Wi-Fi only)" else "AI for this phone: ${p.second}, ${p.first}%" } }
+    }
+
+    override fun onDestroy() { if (isFinishing) open = false; mic.close(); speaker.close(); super.onDestroy() }
 
     override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(code, p, r)
@@ -180,7 +211,7 @@ class ReplyActivity : Activity() {
         if (!quietly) { mic.stop(); hideKeys() }
         if (what.isNotBlank()) sent = what.trim()
         if (!quietly) buttons.forEach { it.isEnabled = false }
-        results.removeAllViews(); note.text = if (what.isBlank()) "Writing suggestions…" else "Writing…"
+        results.removeAllViews(); note.text = if (!Lens.llm.ready && Lens.brain.usable) "No AI online. The one on this phone writes this, and nothing is sent." + (if (Lens.brain.awake) "" else " It has to load first, which takes some seconds.") else if (what.isBlank()) "Writing suggestions…" else "Writing…"; offer(false)
         if (!quietly) scroll.smoothScrollTo(0, 0)
         val from = messages; val chat = from.map(TextLogic::spoken); val explain = !understood && from.any { TextLogic.hasHan(it.text) }; val about = Chat.about; answered = about; sort()
         Lens.net.execute {
@@ -196,18 +227,20 @@ class ReplyActivity : Activity() {
                     // The picture says it, unless it could not be put there.
                     if (!understood && view.selected.isEmpty()) d.said?.takeIf { chat.isNotEmpty() }?.let { fill(said, "They said: $it") }
                     fill(warn, d.warning?.let { "⚠  $it" }.orEmpty())
-                    d.replies.forEach { card(if (it.english.isEmpty()) Draft(it.zh, "Checking what it says…") else it) }; if (reply.fromPhone) check(d.replies)
+                    d.replies.forEach { card(if (it.english.isEmpty()) Draft(it.zh, "Checking what it says…") else it) }; if (reply.fromPhone) check(d.replies, chat, about)
+                    if (!Lens.llm.ready) offer(!Lens.brain.installed)
                     Lens.trip.note("Reply", what.ifBlank { "Suggested replies" }, (chat.takeLast(6) + d.replies.map { "${it.zh} = ${it.english}" }).joinToString("\n"))
                     note.text = (if (d.replies.isEmpty()) "No usable reply came back. Try again.\n" else "") + reply.note("text only")
                     if (!quietly) scroll.post { scroll.smoothScrollTo(0, 0) }
-                }, { if (what.isBlank()) { buttons.forEach { b -> b.isEnabled = true }; note.text = (it.message ?: "Something went wrong.") + (if (chat.isNotEmpty() && !understood) "\nThe English above is the phone's own and can be wrong." else "") } else offline(what, it.message.orEmpty()) })
+                }, { if (what.isBlank()) { buttons.forEach { b -> b.isEnabled = true }; offer(!Lens.brain.installed); note.text = (it.message ?: "Something went wrong.") + (if (chat.isNotEmpty() && !understood) "\nThe English above is the phone's own and can be wrong." else "") } else offline(what, it.message.orEmpty()) })
             }
         }
     }
 
     /** What the phone's AI wrote, read back by the other translator, which does not share its mistakes. */
-    private fun check(l: List<Draft>) = Lens.work.execute {
-        val read = l.map { Draft(it.zh, Lens.readBack(it.zh)?.let { b -> "Reads back as: $b" }.orEmpty()) }
+    private fun check(l: List<Draft>, chat: List<String>, about: String) = Lens.work.execute {
+        val hand = TextLogic.readyReplies(chat, about)
+        val read = l.map { if (it in hand) it else Draft(it.zh, listOfNotNull(it.english.ifEmpty { null }, Lens.readBack(it.zh)?.let { b -> "Reads back as: $b" }).joinToString("\n")) }
         runOnUiThread { if (!isDestroyed && buttons.all { it.isEnabled }) { results.removeAllViews(); read.forEach(::card) } }
     }
 
@@ -239,4 +272,6 @@ class ReplyActivity : Activity() {
         Toast.makeText(this, "Copied. Hold the message box, then Paste.", Toast.LENGTH_LONG).show()
         finishAffinity() // straight back to the chat
     }
+
+    companion object { /** There is one, perhaps behind other apps. */ var open = false; private set }
 }

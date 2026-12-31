@@ -63,10 +63,19 @@ object Task {
     fun clear() { goal = ""; turns.clear() }
 }
 
+/** A page with English on a picture of the screen. There is one at a time, and the bubble that opened it also puts it away. */
+interface Frozen {
+    fun away()
+    /** The same picture, as a chat to answer. */
+    fun toReply()
+}
+
 /** Our own full-screen pages. The bubble stays on them, to go from one to the next; only a card held up to somebody is [bare]. */
 object Front {
     private var count = 0
     val showing get() = count > 0
+    /** The translated screen that is in front, if one is. */
+    var frozen: Frozen? = null
     var bare = false; set(v) { field = v; LensService.instance?.showBubble() }
     fun enter() { count++; Lens.brain.stay(); LensService.instance?.covered() }
     fun leave() { if (--count == 0) { LensService.instance?.uncovered(); Lens.brain.leave() } }

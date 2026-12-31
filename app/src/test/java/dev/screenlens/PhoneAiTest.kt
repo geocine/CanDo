@@ -17,6 +17,25 @@ class PhoneAiTest {
             "免押金" to "No deposit", "该房型不可免费取消" to "This room cannot be cancelled for free", "停车是不是免费的？" to "Is parking free?", "免费不收钱" to "Free of charge", "不含早餐，免费取消" to "Breakfast not included, free cancellation", "怎么那么不耐烦" to "Why so impatient?", "早不来，晚不来，偏偏这个时候来" to "Of all times, it had to be now", "已售罄" to "None left", "这个二维码是假的，别扫！" to "This QR code is fake, don't scan it!", "差不多十分钟" to "About ten minutes", "不客气" to "You're welcome", "不用等，马上就好" to "It's ready soon, you needn't wait")) assertTrue("$zh / $en", TextLogic.sameNot(zh, en))
     }
 
+    @Test fun suggestionsAreCleanAndInventNothing() {
+        fun left(all: String, vararg chat: String) = TextLogic.phoneReplies(all.replace(" | ", "\n"), chat.toList())
+        assertEquals(listOf("Yes, 3 works for me.", "Sorry, I can't.", "Where shall we meet?"), left("Here are three answers: | 1. \"Yes, 3 works for me.\" | - Sorry, I can’t. | **Where shall we meet?** | Extra one", "THEM: 你明天3点有空吗？"))
+        assertEquals(listOf("Okay!"), left("See you at 7. | 好的 okay | Meet me at [place]. | Okay! | Okay!", "THEM: 明天见"))
+        // What the model really wrote.
+        for (bad in listOf("I sent the code to you.", "Okay, I will transfer the deposit.", "I will send the money now.", "Here is the verification code.", "My room number is twenty-three.", "I am near the main gate now.", "I will arrive at five.", "There are three of us.", "I'm leaving soon, okay?", "I need the link.", "I had a good time.", "I have received the code.")) assertTrue(bad, left(bad, "THEM: 可以吗？").isEmpty())
+        for (good in listOf("Yes, I can eat spicy food.", "No, I cannot.", "Put it by the door.", "Send it upstairs, please.", "Yes, I can wait a little longer.", "I would like a different dish.", "What else do you have?", "I'm sorry, no.", "Is the highway faster?")) assertEquals(listOf(good), left(good, "THEM: 可以吗？"))
+    }
+
+    @Test fun onlyChoicesAreLeftToTheSmallAi() {
+        fun w(vararg c: String) = TextLogic.wants(c.toList(), "")
+        for (t in listOf("您好，我是客服，请把您收到的验证码发给我。", "房间很抢手，先转500定金到我微信，我给你留着。", "请点击链接下载我们的APP才能退款。", "可以把护照照片发给我吗？", "您扫码付款可以吗？")) assertEquals(t, TextLogic.Wants.RISK, w("THEM: $t"))
+        assertEquals(TextLogic.Wants.RISK, w("THEM: 先转500定金到我微信", "ME: 为什么", "THEM: 可以吗？"))
+        for (t in listOf("您好，请问您的房间号是多少？", "我到了，在北门，您在哪里？", "您大概几点到酒店？", "您好，几位？")) assertEquals(t, TextLogic.Wants.FACT, w("THEM: $t"))
+        for (t in listOf("你能吃辣吗？", "您的外卖到了，放门口还是送上楼？", "原价280，给你算200，要不要？", "司机说会晚到二十分钟，可以等吗？", "这个菜卖完了，换成别的可以吗？")) assertEquals(t, TextLogic.Wants.CHOICE, w("THEM: $t"))
+        assertEquals(TextLogic.Wants.NOTHING, w("ME: 可以吗？", "THEM: 不客气，玩得开心！"))
+        assertEquals("the message that was touched counts", TextLogic.Wants.FACT, TextLogic.wants(listOf("THEM: 你在哪里？", "THEM: 好的"), "你在哪里？"))
+    }
+
     @Test fun theNotCheckLeavesGoodTranslationsAlone() {
         val phrases = rows("phrases.tsv").filter { it.size == 3 }.map { it[2] to it[1] }; val words = rows("glossary.tsv").filter { it.size == 2 }.map { it[0] to it[1] }
         val bad = (phrases + words).filter { !TextLogic.sameNot(it.first, it.second) }

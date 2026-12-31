@@ -296,7 +296,8 @@ class LensService : AccessibilityService() {
         if (gen != generation) return
         val all = (known.lines + Frames.settle(up, fresh.filter { n -> known.lines.none { TextLogic.overlaps(it, n) } })).mapIndexed { i, l -> l.copy(id = i + 1) }
         val keep = app != null && Lens.mayKeep(app) && (Lens.store.trip || alone())
-        val cloud = app != null && Lens.geminiOnly(app, Build.VERSION.SDK_INT >= 34 || alone())
+        val only = app != null && Lens.geminiOnly(app, Build.VERSION.SDK_INT >= 34 || alone()); val cloud = only && Lens.llm.ready
+        if (cloud) blank(all) // what the phone did while Gemini was away
         // Known words appear at once; the rest fill in together.
         Lens.translateLocal(all, instant = true, cloud = cloud) { gen == generation }
         fun publish() { val now = all.map { it.copy() }; main.post { if (live && gen == generation && rev == revision) show(now, at) } }
@@ -306,7 +307,8 @@ class LensService : AccessibilityService() {
         if (rev != revision || gen != generation && all.any { it.english == null }) return
         frames.add(Frame(scan, all), again = frameOf == gen)
         // A page that is only scrolled past is not sent.
-        if (cloud && missing > 0) main.postDelayed({ if (live && gen == generation) Lens.net.execute { online(all, app!!, keep, gen, rev) } }, 300)
+        if (only && (missing > 0 || all.any { it.source == Source.DEVICE })) { val ask = all.map { it.copy() }.also(::blank)
+            main.postDelayed({ if (live && gen == generation) Lens.net.execute { online(ask, app!!, keep, gen, rev, done = !cloud) } }, 300) }
         // Only what stayed long enough to be read is worth remembering. A ticking clock is nothing new.
         val first = frameOf != gen
         if (first) noted.clear()
@@ -323,23 +325,26 @@ class LensService : AccessibilityService() {
         frameOf = gen
     }
 
+    private fun blank(l: List<Line>) = l.forEach { if (it.source == Source.DEVICE) { it.english = null; it.source = Source.NONE } }
+
     /** New words for labels that are up. */
     private fun better(all: List<Line>, gen: Int) {
         val now = all.map { it.copy() }
-        main.post { if (live && gen == generation) overlay?.takeIf { it.ring == null }?.let { o -> show(o.lines.map { l -> now.firstOrNull { it.text == l.text }?.let { l.copy(english = it.english, source = it.source) } ?: l }, Rect(o.dx, o.dy, 0, 0)) } }
+        main.post { if (live && gen == generation) overlay?.takeIf { it.ring == null }?.let { o -> show(o.lines.map { l -> now.firstOrNull { it.text == l.text }?.takeIf { it.english != null }?.let { l.copy(english = it.english, source = it.source) } ?: l }, Rect(o.dx, o.dy, 0, 0)) } }
     }
 
-    /** Live labels when Gemini alone translates. Without an answer the Chinese stays, and the reader is told once. */
-    private fun online(all: List<Line>, app: String, keep: Boolean, gen: Int, rev: Int) {
+    /** Live labels when Gemini alone translates. Without an answer the phone does it, the reader is told once, and Gemini is asked again. [done]: the phone has. */
+    private fun online(all: List<Line>, app: String, keep: Boolean, gen: Int, rev: Int, done: Boolean) {
         fun wanted() = live && gen == generation && rev == revision
         // A countdown is new text at every tick; a few of those are enough.
         val some = all.filter { l -> val k = TripLogic.still(l.text).replace(figures, "0"); k == l.text || l.source != Source.NONE || (asks[k] ?: 0) < 5 }
         some.filter { it.source == Source.NONE }.map { TripLogic.still(it.text).replace(figures, "0") }.toSet().forEach { asks[it] = (asks[it] ?: 0) + 1 }
         val began = SystemClock.uptimeMillis()
         val r = if (!wanted()) return else runCatching { if (Lens.llm.ready) Lens.translateOnline(some, app, keep, all, ::wanted) else throw LlmError("", false) }
-        if (r.isFailure) { main.post {
-            if (live && !told) { told = true; toast("Gemini cannot be reached, so new text stays in Chinese.") }
-            main.postDelayed({ if (wanted()) Lens.net.execute { online(all, app, keep, gen, rev) } }, 15_000) // the same screen may still be there when it is back
+        if (r.isFailure) { if (!done) Lens.work.execute { val mine = all.map { it.copy() }; Lens.translateLocal(mine, keep = keep) { wanted() }; if (wanted()) better(mine, gen) }
+        main.post {
+            if (live && !told) { told = true; toast("${Lens.llm.away} The phone translates for now.") }
+            main.postDelayed({ if (wanted()) Lens.net.execute { online(all, app, keep, gen, rev, done = true) } }, 15_000) // the same screen may still be there when it is back
         }; return }
         told = false
         better(all, gen)
@@ -372,7 +377,8 @@ class LensService : AccessibilityService() {
                         Lens.pending = Shot(b, app, nodes, alone = alone)
                         if (reply) startActivity(Intent(this, ReplyActivity::class.java).putExtra("screen", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
                         else startActivity(Intent(this, LensActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                            // An older reply page may still be there, and this must not end up on top of it.
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or if (ReplyActivity.open) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0))
                     }
                 }
             })
@@ -533,8 +539,8 @@ class LensService : AccessibilityService() {
     private fun act(a: Act) {
         fun go(c: Class<*>, part: String? = null) = startActivity(Intent(this, c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (c == PhrasesActivity::class.java || c == SettingsActivity::class.java) { addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK); putExtra("part", part) } })
         when (a) {
-            Act.LIVE -> { setLive(!live); toast(if (live) "Live labels on. Hold the bubble to stop." else "Live labels off") }
-            Act.REPLY -> if (Front.showing) toast("Open the chat first, then choose Reply.") else capture(reply = true)
+            Act.LIVE -> { Front.frozen?.away(); setLive(!live); toast(if (live) "Live labels on. Hold the bubble to stop." else "Live labels off") }
+            Act.REPLY -> Front.frozen?.toReply() ?: if (Front.showing) toast("Open the chat first, then choose Reply.") else capture(reply = true)
             Act.SHOT -> shoot()
             Act.TALK -> go(TalkActivity::class.java)
             Act.CAMERA -> go(CameraActivity::class.java)
@@ -625,7 +631,7 @@ class LensService : AccessibilityService() {
                         move(startX + (e.rawX - downX).toInt(), startY + (e.rawY - downY).toInt())
                     }
                 }
-                MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (held) wheel?.release() else if (!dragging) { if (Front.showing) { held(this); wheel?.release() } else capture() } } // our own page is in English already: the choices instead
+                MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (held) wheel?.release() else if (!dragging) { val frozen = Front.frozen; if (frozen != null) frozen.away() else if (Front.showing) { held(this); wheel?.release() } else capture() } } // a translated screen goes away again; our other pages are in English already, so there the choices
                 MotionEvent.ACTION_CANCEL -> { removeCallbacks(hold); if (held) closeWheel() }
             }
             return true

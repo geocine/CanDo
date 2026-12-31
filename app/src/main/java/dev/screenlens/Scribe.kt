@@ -172,9 +172,11 @@ class Scribe(private val ctx: Context) {
     /** Without the home PC, the phone's own speech recogniser tries. Its text is marked, and can be made better later. */
     private fun alone(b: Bit): Boolean = false
 
-    private fun translate() {
+    /** A phone with no room left cannot even be read from. That must not take the app down. */
+    private fun safely(f: () -> Unit) { try { f() } catch (e: android.database.sqlite.SQLiteException) { stuck = "This phone has no room left. Free some space to go on."; tell() } }
+    private fun translate() = safely {
         // The phone's own translation first: it is there at once.
-        while (!Lens.store.geminiOnly) {
+        while (!Lens.store.geminiOnly || silent.isNotEmpty() || !Lens.llm.ready) {
             val b = tapes.untranslated(1, ai = false).firstOrNull() ?: break
             val en = if (!b.chinese) b.text else runCatching { Lens.interpret(b.text, false).first }.getOrDefault("")
             tapes.translated(b, en.ifEmpty { "…" }, if (b.chinese) 0 else 1)
@@ -183,7 +185,7 @@ class Scribe(private val ctx: Context) {
         words.execute(::better)
     }
 
-    private fun better() {
+    private fun better() = safely {
         // Then the AI, in blocks: it knows what was said before, and a block costs less than its lines one by one.
         // Asking for a recording in English is asking for this, so it does not follow the switch for talking.
         while (true) {
@@ -202,10 +204,11 @@ class Scribe(private val ctx: Context) {
         }
     }
 
-    /** With Gemini alone nothing else fills in, so say so and keep trying. */
+    /** With Gemini alone the phone fills in while it is away. Say so and keep trying. */
     private fun silent() {
-        silent = if (Lens.store.tokensToday >= Lens.store.dailyCap) "Today's token budget is used up, so there is no English yet." else "Gemini cannot be reached, so there is no English yet. The Chinese is saved, and this goes on when it can."
+        silent = if (Lens.store.tokensToday >= Lens.store.dailyCap) "Today's token budget is used up, so the phone translates for now." else "Gemini cannot be reached, so the phone translates for now. Gemini goes over it when it is back."
         tell(); later?.cancel(false)
+        if (tapes.untranslated(1, ai = false).isNotEmpty()) quick.execute(::translate) // which leaves none, so this ends
         if (Lens.store.tokensToday < Lens.store.dailyCap) later = desk.schedule({ words.execute(::better) }, 20, TimeUnit.SECONDS)
     }
     private fun calm() { if (silent.isNotEmpty()) { silent = ""; tell() } }

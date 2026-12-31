@@ -7,11 +7,11 @@
   <img src="docs/demo.gif" width="320" alt="Tapping the panda bubble turns a Chinese food delivery screen into English, then CanDo's Talk page turns an English question into Chinese and the answer back into English" />
 </p>
 
-- **Tap the bubble:** English over the Chinese in any app, on the phone, free
+- **Tap the bubble:** English over the Chinese in any app, on the phone, free. Tap it again to go back
 - **Hold the bubble:** swipe to Talk, Quick reply, Camera, Screenshot, Settings or live labels while you scroll. Choose what is there in **Settings**
 - **Ask:** talk with it about the whole screen, or circle one thing. Get the Chinese to type into a search box or a note, copy it and paste it. Say or type a question, find out what something is, or what to tap next, with a red ring on the real app
 - **Menus and signs:** photograph a menu for dishes, prices and what the restaurant marks as popular, then show the waiter an order card in Chinese
-- **Chat replies:** in WhatsApp, WeChat and others, hold the bubble and choose **Reply** to see the chat in English with suggested answers under it, or say or type what you want in English, then copy the Chinese and paste it
+- **Chat replies:** in WhatsApp, WeChat and others, hold the bubble and choose **Reply** to see the chat in English with suggested answers under it, or say or type what you want in English, then copy the Chinese and paste it. Without internet, the AI on the phone suggests simple yes, no or choice answers, and ready-made ones cover the rest
 - **Talk:** your words appear as you speak. Correct them if needed, press **Send**, and they hear Chinese. Their Chinese appears live too and comes back in English at once. Online, Gemini can listen, even in a noisy street. Online, AI words it the way a local would. Without internet, the phone does it. A greeting in Chinese explains it to the other person: hold it out, or tap it to say it. The gear chooses whether Gemini listens
 - **My phrases:** press the star on any sentence to keep it, or add your own by voice or typing. Change, reorder or remove them. They work without internet, and Talk uses your wording when you say one
 - **Recorder:** record a guide or an announcement, or open a voice message or a video, and read it in English while they speak or later. Your home PC hears it, even on a noisy street
@@ -102,7 +102,7 @@ For the home PC, in `relay/.env` or as environment variables. Restart it after a
 | `RELAY_TOKEN` | Made on the first run |
 | `DAILY_TOKEN_CAP` | `300000` tokens a day |
 
-DeepSeek goes first because it used about 8% fewer tokens in our tests, with the same 12 of 12 correct answers. Gemini is the backup. You can swap them in the app, or choose **Gemini only**, which also leaves out the phone's own translation.
+DeepSeek goes first because it used about 8% fewer tokens in our tests, with the same 12 of 12 correct answers. Gemini is the backup. You can swap them in the app, or choose **Gemini only**, which uses the phone's own translation only when Gemini cannot be reached.
 
 </details>
 

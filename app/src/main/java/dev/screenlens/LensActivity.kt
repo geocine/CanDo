@@ -38,7 +38,7 @@ import android.widget.TextView
 import kotlin.math.hypot
 
 /** The frozen screen: read it, circle something, ask. Opened by the bubble or by sharing a screenshot. */
-class LensActivity : Activity() {
+class LensActivity : Activity(), Frozen {
     private lateinit var view: LensView
     private lateinit var out: TextView
     private lateinit var warn: TextView
@@ -79,9 +79,11 @@ class LensActivity : Activity() {
     }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); open(i) }
-    override fun onStart() { super.onStart(); visible = true; Front.enter(); PlaceService.ensure(this) }
+    override fun onStart() { super.onStart(); visible = true; Front.frozen = this; Front.enter(); PlaceService.ensure(this) }
     override fun onDestroy() { mic.close(); speaker.close(); super.onDestroy() }
-    override fun onStop() { super.onStop(); visible = false; Front.leave(); mic.stop() }
+    override fun onStop() { super.onStop(); visible = false; if (Front.frozen === this) Front.frozen = null; Front.leave(); mic.stop() }
+    override fun away() { finish(); still() }
+    override fun toReply() { Chat.go = true; reply() }
 
     override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(code, p, r)
@@ -201,10 +203,10 @@ class LensActivity : Activity() {
 
     private fun reply() {
         val s = shot ?: return
-        Chat.shot = s; Chat.read = lines
+        Chat.shot = s; Chat.read = lines.ifEmpty { null }
         val about = view.selected.takeUnless { TextLogic.isMine(it, s.bitmap.width) }.orEmpty() // nobody answers their own message
         Chat.about = about.joinToString(" ") { it.text }
-        startActivity(Intent(this, ReplyActivity::class.java))
+        startActivity(Intent(this, ReplyActivity::class.java)); finish(); still() // in its place, not on top of it
     }
 
     private fun open(i: Intent) {
@@ -221,6 +223,8 @@ class LensActivity : Activity() {
         enable(false); showPanel(false)
         val shared = if (i.action == Intent.ACTION_SEND) @Suppress("DEPRECATION") i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null
         val taken = Lens.pending
+        val known = Chat.read.takeIf { shared == null }; Chat.read = null // read already, by the reply page
+        if (known == null) Chat.meant.clear()
         Lens.pending = null
         if (shared == null && taken == null) { finish(); return }
         Lens.work.execute {
@@ -231,10 +235,10 @@ class LensActivity : Activity() {
                 val chat = Lens.isChat(s.app) || (s.app == packageName && PracticeActivity.chatting)
                 write.visibility = if (chat) View.VISIBLE else View.GONE; list.visibility = if (chat) View.GONE else View.VISIBLE
                 goal.hint = if (s.picked) "Ask about this picture" else if (s.photo) "Ask about this photo" else if (Task.goal.isEmpty()) ASK else "Goal: ${Task.goal}. Ask more" }
-            val read = runCatching { Lens.readAll(s) }
+            val read = runCatching { known ?: Lens.readAll(s) }
             val quick = read.getOrDefault(emptyList())
             ui(id) { lines = quick; view.lines = quick; if (quick.isNotEmpty()) write.isEnabled = true } // Reply needs no translation
-            val cloud = Lens.geminiOnly(s.app, s.alone); var failed: Throwable? = null; var sent: Reply? = null // set and read on [Lens.net]
+            val only = Lens.geminiOnly(s.app, s.alone); val cloud = only && Lens.llm.ready; var failed: Throwable? = null; var sent: Reply? = null // set and read on [Lens.net]
             Lens.translateLocal(quick, cloud = cloud, progress = { ui(id) { view.invalidate() } }) { id == run }
             ui(id) { view.invalidate(); if (cloud) note.text = ASKING }
             fun online(l: List<Line>) = failed?.let { Result.failure(it) } ?: runCatching { Lens.translateOnline(l, place(s), keep = !s.picked) { id == run }?.let { r -> sent = r.copy(tokens = r.tokens + (sent?.tokens ?: 0)) }; sent }.onFailure { failed = it }
@@ -257,16 +261,18 @@ class LensActivity : Activity() {
                 if (cloud) { note.text = ASKING; finish(id, s, found) { online(found) }; return@ui }
                 note.text = when {
                     missing > 0 && !Lens.modelReady -> "$missing items not translated: the offline model is not installed"
+                    only -> "${Lens.llm.away} $INSTEAD"
                     Lens.store.geminiOnly -> "Chats, mail and split screens are translated on the phone. Press Better translation to send this one to Gemini."
                     else -> "Translated on the phone. Nothing sent."
                 }
+                if (only && found.any { it.source == Source.DEVICE }) told(Lens.llm.away)
                 Lens.trip.saw(place(s), found)
                 if (Lens.store.autoImprove && !Lens.isPrivate(s.app) && !s.picked && s.alone && Lens.llm.spare) improveNow(auto = true)
             }
         }
     }
 
-    /** The last step when Gemini alone translates. Without an answer the Chinese stays, and the reader is told and can choose the phone's version. */
+    /** The last step when Gemini alone translates. Without an answer the phone does it, and the reader is told. What Gemini answered but got wrong stays Chinese, with the phone's version to choose. */
     private fun finish(id: Int, s: Shot, found: List<Line>, ask: () -> Result<Reply?>) = Lens.net.execute {
         val r = ask()
         ui(id) {
@@ -274,20 +280,23 @@ class LensActivity : Activity() {
             if (view.selected.isNotEmpty() && lastQuestion == null) onSelection()
             val left = found.count { TextLogic.hasHan(it.text) && it.english == null }; val doubt = found.any { it.english?.startsWith(Lens.DOUBT) == true }
             if (note.text == ASKING || r.isFailure) note.text = r.fold({ (if (it == null) "Saved translations. Nothing sent." else usage("text only", it)) + (if (left > 0) "\n$left left in Chinese: no usable answer." else "") + (if (doubt) "\n⚠ marks a number or a “not” that may be wrong." else "") },
-                { "Gemini did not answer, so $left items stay in Chinese.\n${it.message}" })
-            if (left > 0) { phone.visibility = View.VISIBLE; if (r.isFailure) showPanel(true) }
+                { "Gemini did not answer. ${it.message}" })
+            if (left > 0) { if (r.isFailure) { byPhone("Gemini did not answer. $INSTEAD"); told("Gemini did not answer.") } else phone.visibility = View.VISIBLE }
             Lens.trip.saw(place(s), found)
         }
     }
 
-    /** The phone's own translation, only for this screen and only because the reader pressed for it. */
-    private fun byPhone() {
+    /** The phone's own translation, only for this screen: the reader pressed for it, or Gemini cannot be reached. */
+    private fun byPhone(say: String = "The rest is translated on the phone. Nothing sent.") {
         val id = run; val these = lines; phone.visibility = View.GONE
         Lens.work.execute {
             Lens.translateLocal(these) { id == run }
-            ui(id) { view.invalidate(); if (view.selected.isNotEmpty() && lastQuestion == null) onSelection(); note.text = if (Lens.modelReady) "The rest is translated on the phone. Nothing sent." else "The offline translation is not installed." }
+            ui(id) { view.invalidate(); if (view.selected.isNotEmpty() && lastQuestion == null) onSelection(); note.text = if (Lens.modelReady) say else "The offline translation is not installed."; if (!Lens.modelReady) showPanel(true); shot?.let { Lens.trip.saw(place(it), these) } }
         }
     }
+
+    /** The panel is closed, so the note in it is not seen. */
+    private fun told(why: String) = android.widget.Toast.makeText(this, "$why Translated on the phone.", android.widget.Toast.LENGTH_SHORT).show()
 
     private fun ui(id: Int, f: () -> Unit) = runOnUiThread { if (id == run && !isDestroyed) f() }
 
@@ -454,6 +463,7 @@ class LensActivity : Activity() {
     companion object {
         var visible = false
         private val GLASS = Color.rgb(24, 26, 32)
+        private const val INSTEAD = "Translated on the phone, which makes more mistakes. Press Better translation when it is back."
         private const val ASKING = "Asking Gemini…"
         private const val ASK = "Ask, or say what you want to do"
         private const val PAYS = "This may spend money or start a subscription. Check the amount first."

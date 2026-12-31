@@ -140,7 +140,7 @@ class SettingsActivity : Activity() {
             part("Online")
             page.put(card(), 12).apply {
                 put(text("Gemini only", 18f, bold = true))
-                put(text("Better English, about a second later. It needs your home PC, and the phone's own translation is left out.\n\nIn Talk, Gemini also checks your Chinese before it is spoken. Without internet, Talk uses the phone and says so.\n\nChats, mail and split screens are not sent until you press Better translation there.", 15f, Ui.MUTED), 6)
+                put(text("Better English, about a second later. It needs your home PC.\n\nWhen Gemini cannot be reached, the phone translates and says so.\n\nIn Talk, Gemini also checks your Chinese before it is spoken.\n\nChats, mail and split screens are not sent until you press Better translation there.", 15f, Ui.MUTED), 6)
                 val said = text("")
                 gem = put(choice(CheckBox(context), "Translate with Gemini only").apply { isChecked = st.wantGemini; setOnCheckedChangeListener { b, on ->
                     val ok = st.relayUrl.isNotEmpty() && st.relayToken.isNotEmpty()

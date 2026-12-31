@@ -691,6 +691,40 @@ object TextLogic {
         return words.size < 2 || words.none { it in glue } || han > words.size * 6
     }
 
+    /** What the last thing they said wants. Only [CHOICE] is safe to leave to a small AI: asked for a fact or for money it makes one up, or agrees. */
+    enum class Wants { RISK, FACT, CHOICE, NOTHING }
+    private val asksRisk = Regex("定金|订金|押金|先付|先转|转.{0,8}(?:微信|支付宝|元|块|钱)|付款|收款|护照|证件|链接|扫码|扫一下|二维码")
+    private val facts = Regex("哪里|哪儿|哪个|哪一|在哪|几点|几位|几个|几天|几号|多少|多久|多大|房间号|房号|名字|姓名|叫什么|贵姓|电话|手机号|号码|什么时候|地址|为什么|怎么")
+    private val choice = Regex("吗|嗎|要不要|好不好|行不行|能不能|可不可以|是不是|有没有|方便不|还是|還是")
+    /** The message to answer, and what they said shortly before it. */
+    private fun last(chat: List<String>, about: String) = about.ifEmpty { chat.lastOrNull { it.startsWith("THEM") }?.substringAfter(':').orEmpty() }
+    fun wants(chat: List<String>, about: String): Wants {
+        val t = last(chat, about)
+        return when {
+            fishy(chat, about) || asksRisk.containsMatchIn(t) || chat.filter { it.startsWith("THEM") }.takeLast(3).any { asksRisk.containsMatchIn(it) } -> Wants.RISK
+            facts.containsMatchIn(t) -> Wants.FACT
+            choice.containsMatchIn(t) -> Wants.CHOICE
+            else -> Wants.NOTHING
+        }
+    }
+
+    /** Answers written by hand, which promise nothing and give nothing away. */
+    fun readyReplies(chat: List<String>, about: String): List<Draft> = when (wants(chat, about)) {
+        Wants.RISK -> listOf(Draft("不好意思，这个不太方便。", "Sorry, that isn't convenient for me."), Draft("请问为什么需要这个？", "May I ask why you need this?"), Draft("我先确认一下，再回复您。", "I'll check on this first, then get back to you."))
+        Wants.FACT -> listOf(Draft("请稍等，我看一下再告诉您。", "One moment, let me check and tell you."), Draft("不好意思，我没太明白，您能说得简单一点吗？", "Sorry, I didn't quite understand. Could you say it more simply?"), Draft("好的，我马上回复您。", "OK, I'll reply in a moment."))
+        Wants.CHOICE -> listOf(Draft("可以，谢谢！", "Yes, that's fine, thank you!"), Draft("不好意思，这个不行。", "Sorry, that won't work."), Draft("请稍等，我考虑一下。", "One moment, let me think about it."))
+        Wants.NOTHING -> listOf(Draft("好的，谢谢！", "OK, thank you!"), Draft("好的，明白了。", "OK, got it."), Draft("请稍等一下。", "One moment, please."))
+    }
+
+    private val numberWords = Regex("\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|noon|midnight)\\b", RegexOption.IGNORE_CASE)
+    private val claims = Regex("\\b(?:my|mine|(?<!shall |should |can |could )we|we're|there (?:is|are)|i (?:arrive|arrived|am|have|had|sent|paid|live|stay)|i'm (?!sorry)|i've|i will (?:send|pay|transfer|arrive|be)|i'll (?:send|pay|transfer|arrive|be)|(?:send|pay|transfer) (?:you|the|it)\\b.*(?:money|deposit|code)|password|passport|code|deposit|link)\\b", RegexOption.IGNORE_CASE)
+    /** The usable ones of the answers a small AI wrote in English: no number, fact or promise about the reader that is not in the chat. */
+    fun phoneReplies(reply: String, chat: List<String>): List<String> {
+        val seen = chat.joinToString(" ")
+        return reply.lines().map { it.replace("**", "").trim().replace(Regex("^(?:[-•*]|\\d[.):]|(?:Line|Answer) \\d:?|ME:)\\s*", RegexOption.IGNORE_CASE), "").replace('’', '\'').trim(' ', '"', '“', '”') }
+            .filter { it.length in 2..140 && it.any(Char::isLetter) && !hasHan(it) && '[' !in it && !it.endsWith(":") && !claims.containsMatchIn(it) && !numberWords.containsMatchIn(it) && Regex("\\d+").findAll(it).all { n -> n.value in seen } }.distinct().take(3)
+    }
+
     fun decodeDrafts(reply: String, kept: List<String>, chat: List<String> = emptyList()): Drafts {
         fun bare(s: String) = s.filter { it.isLetterOrDigit() }
         // The AI must not hand the other person's words back as the reader's own, like "I agree to transfer 5000".

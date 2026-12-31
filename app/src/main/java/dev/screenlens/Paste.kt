@@ -110,7 +110,7 @@ class PasteActivity : ComponentActivity() {
         }
     }
 
-    private fun translate(byPhone: Boolean = false) {
+    private fun translate(why: String = "") {
         val t = box.text.toString().trim()
         hideKeys()
         if (t.isEmpty()) { note.text = "Paste or type something first."; return }
@@ -118,13 +118,14 @@ class PasteActivity : ComponentActivity() {
         val id = ++run
         val toChinese = !TextLogic.isChinese(t)
         speaker.hush(); result.removeAllViews(); note.text = "Translating…"
-        if (Lens.store.geminiOnly && !byPhone) { card(t, "", null, toChinese, only = true); return }
+        val away = why.ifEmpty { if (Lens.store.geminiOnly && !Lens.llm.ready) Lens.llm.away else "" }
+        if (Lens.store.geminiOnly && away.isEmpty()) { card(t, "", null, toChinese, only = true); return }
         Lens.work.execute {
             val r = runCatching { Lens.passage(t, toChinese) { id == run } }
             val back = if (toChinese && t.length <= 200 && id == run) r.getOrNull()?.let { Lens.readBack(it) } else null
             runOnUiThread {
                 if (isDestroyed || id != run) return@runOnUiThread
-                note.text = if (r.isSuccess) "Translated on the phone. Nothing sent." else if (!Lens.modelReady) "Offline translation is not installed. Download it on the first page, or press Ask AI." else "The phone could not translate this. Try again, or press Ask AI."
+                note.text = if (r.isSuccess && away.isNotEmpty()) "$away Translated on the phone, which makes more mistakes. Press Ask AI when it is back." else if (r.isSuccess) "Translated on the phone. Nothing sent." else if (!Lens.modelReady) "Offline translation is not installed. Download it on the first page, or press Ask AI." else "The phone could not translate this. Try again, or press Ask AI."
                 card(t, r.getOrDefault(""), back, toChinese)
                 r.getOrNull()?.let { Lens.trip.note("Pasted text", t.lines().first(), "$t\n= $it") }
             }
@@ -132,7 +133,7 @@ class PasteActivity : ComponentActivity() {
     }
 
     private fun card(from: String, first: String, back: String?, toChinese: Boolean, only: Boolean = false) = with(ui) {
-        var now = first; var plain: Button? = null // offered when Gemini does not answer
+        var now = first
         val id = run
         result.put(card()).apply {
             val words = text(first, 19f).apply { setTextIsSelectable(true) }
@@ -169,7 +170,7 @@ class PasteActivity : ComponentActivity() {
                         runOnUiThread {
                             if (isDestroyed || id != run) return@runOnUiThread
                             r.fold({ (t, reply) -> if (only) Lens.trip.note("Pasted text", from.lines().first(), "$from\n= $t"); now = t; words.text = t; show(); better.text = "From AI"; note.text = reply.note("text only"); if (reply.fromPhone && toChinese) check(t) },
-                                { better.text = "Ask AI"; better.isEnabled = true; if (only && now.isEmpty() && plain == null) plain = put(button("Phone translation") { translate(byPhone = true) }, 12); note.text = if (now.isEmpty()) it.message else "The AI could not be reached, so this is the phone's own translation." })
+                                { better.text = "Ask AI"; better.isEnabled = true; if (only && now.isEmpty()) { translate("Gemini did not answer."); return@fold }; note.text = if (now.isEmpty()) it.message else "The AI could not be reached, so this is the phone's own translation." })
                         }
                     }
                 }

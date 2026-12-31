@@ -3,6 +3,7 @@ package dev.screenlens
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -39,7 +40,7 @@ class Store(ctx: Context) {
     var autoImprove: Boolean get() = prefs.getBoolean("auto", false); set(v) = prefs.edit().putBoolean("auto", v).apply()
     /** Nothing goes to an AI on the internet; the one on this phone answers. */
     var phoneOnly: Boolean get() = prefs.getBoolean("phone", false); set(v) = prefs.edit().putBoolean("phone", v).apply()
-    /** What the reader chose: no translation by this phone and none by DeepSeek. Ask [geminiOnly] whether that is so now. */
+    /** What the reader chose: none by DeepSeek, and by this phone only while Gemini cannot be reached. Ask [geminiOnly] whether that is so now. */
     var wantGemini: Boolean get() = prefs.getBoolean("gemOnly", false); set(v) = prefs.edit().putBoolean("gemOnly", v).apply()
     /** Gemini is reached through the home PC only. */
     val geminiOnly get() = wantGemini && !phoneOnly && relayUrl.isNotEmpty() && relayToken.isNotEmpty()
@@ -91,9 +92,10 @@ class Store(ctx: Context) {
 
     /** [from]: whose translation will do. A correction beats the AI, and the AI beats the phone. */
     fun cached(key: String, from: IntRange = AI..FIXED): String? =
-        db.readableDatabase.rawQuery("SELECT en FROM t WHERE zh=? AND src BETWEEN ${from.first} AND ${from.last}", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null }
+        try { db.readableDatabase.rawQuery("SELECT en FROM t WHERE zh=? AND src BETWEEN ${from.first} AND ${from.last}", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null } } catch (e: SQLiteException) { null } // no room left on the phone
 
-    @Synchronized fun cache(key: String, en: String, from: Int) {
+    @Synchronized fun cache(key: String, en: String, from: Int) = try { keep(key, en, from) } catch (e: SQLiteException) { }
+    private fun keep(key: String, en: String, from: Int) {
         if (cached(key, from + 1..FIXED) != null) return // something better is there
         db.writableDatabase.insertWithOnConflict("t", null,
             ContentValues().apply { put("zh", key); put("en", en); put("src", from) }, SQLiteDatabase.CONFLICT_REPLACE)
