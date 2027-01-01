@@ -57,6 +57,10 @@ class Store(ctx: Context) {
     var wheel: List<Act> get() = WheelLogic.read(prefs.getString("wheel", "")!!); set(v) = prefs.edit().putString("wheel", WheelLogic.write(v)).apply()
     /** Talk says each translation by itself. Otherwise it waits for the speaker to be pressed. */
     var aloud: Boolean get() = prefs.getBoolean("aloud", false); set(v) = prefs.edit().putBoolean("aloud", v).apply()
+    /** Talk: seconds of quiet after which somebody is done speaking. 0: only when the button is pressed. */
+    var patience: Int get() = prefs.getInt("patience", 4); set(v) = prefs.edit().putInt("patience", v).apply()
+    /** The same in milliseconds. Nobody is listened to for ever. */
+    val pause get() = if (patience > 0) patience * 1000L else 60_000L
     /** In Talk, the reader's own messages show their English, not only the Chinese. */
     var english: Boolean get() = prefs.getBoolean("english", false); set(v) = prefs.edit().putBoolean("english", v).apply()
     /** In Talk, the other person's turn starts by itself. */

@@ -45,6 +45,8 @@ export function lacks(all: string, said: string) {
   let n = 0;
   return clauses.some((c) => { let hit = 0; for (const _ of c) if (found[n++]) hit++; return hit * 2 < c.length; });
 }
+/** Somebody who stops here is thinking, not done. */
+const OPEN = /(?:\b(?:and|but|or|because|so|if|then|with|without|the|a|an|to|of|for|from|at|my|is|are|um+|uh+|er+)|然后|但是|可是|不过|因为|所以|如果|还有|或者|而且|就是|的话|嗯|呃|和|跟)[^\p{L}\p{N}]*$/iu;
 const loudness = (b: Buffer) => { let sum = 0; for (let i = 0; i + 1 < b.length; i += 2) sum += b.readInt16LE(i) ** 2; return Math.sqrt(sum / Math.max(1, b.length >> 1)); };
 
 export class Listener {
@@ -60,6 +62,7 @@ export class Listener {
   private read = 0; // bytes written down again so far, which is what costs money
   private news = 0; // goes up with everything heard live
   private words: string[] = [];
+  private speaking = false; private due = 0; // sentences that ended and are still to be written down
   private ending = false; // the speaker said so
   private over = false;
   private tokens = 0;
@@ -68,9 +71,9 @@ export class Listener {
   private timer?: Timer;
   private limit?: Timer;
 
-  // Two sentences of one speaker were 1.4 s apart after the first had been settled. Whoever is in a hurry can press the button.
+  // People stop to think for two or three seconds in the middle of a sentence. Whoever is in a hurry can press the button. The phone may ask for another [pause].
   constructor(private url: string, private key: string, private model: string, private whole: Whole, private tell: (m: Said) => void, private spend: (tokens: number) => void, private closed: () => void,
-    private pause = 2_000, private quiet = 10_000) {}
+    private pause = 3_500, private quiet = 10_000) {}
 
   /** First {lang, words}, then 16 kHz sound, then "end" if the speaker says so. */
   take(m: string | Buffer) {
@@ -84,7 +87,7 @@ export class Listener {
     if (m === "end") return this.end();
     if (this.up) return;
     let lang = "", words: string[] = [];
-    try { const j = JSON.parse(m); lang = String(j.lang); words = (Array.isArray(j.words) ? j.words : []).slice(0, 200).map((w: any) => String(w).slice(0, 60)); } catch {}
+    try { const j = JSON.parse(m); lang = String(j.lang); words = (Array.isArray(j.words) ? j.words : []).slice(0, 200).map((w: any) => String(w).slice(0, 60)); if (j.pause >= 1_000) { this.pause = Math.min(+j.pause, 60_000); this.quiet = Math.max(this.quiet, this.pause); } } catch {}
     if (!/^[\w-]{2,20}$/.test(lang)) return this.fail("Bad request");
     if (/^(cmn|zh|yue|ja)/.test(lang)) this.gap = "";
     this.words = words;
@@ -105,7 +108,9 @@ export class Listener {
 
   private send(o: object) { const s = JSON.stringify(o); if (this.ready) this.up!.send(s); else this.waiting.push(s); }
   /** Something always happens next, so nobody holds a phone that waits for ever. */
-  private after(ms: number) { clearTimeout(this.timer); if (!this.ending) this.timer = setTimeout(() => this.rest(), ms); }
+  private after(ms: number) { clearTimeout(this.timer); if (!this.ending) this.timer = setTimeout(() => this.rest(), ms - this.lead); }
+  /** The last writing takes about a second, so it starts that much before the pause is over. */
+  private get lead() { return Math.min(1_000, this.pause * .3); }
   private used(n: number) { this.tokens += n; if (n) this.spend(n); }
 
   private hear(j: any) {
@@ -113,7 +118,7 @@ export class Listener {
     if (this.over) return;
     if (j.setupComplete) { this.ready = true; for (const s of this.waiting.splice(0)) this.up!.send(s); }
     const c = j.serverContent ?? {};
-    if (j.voiceActivity?.type === "ACTIVITY_START") { this.news++; this.after(this.quiet); }
+    if (j.voiceActivity?.type === "ACTIVITY_START") { this.news++; this.speaking = true; this.after(this.quiet); }
     const guess = c.interimInputTranscription?.text;
     if (guess) { this.news++; this.guess = guess; this.after(this.quiet); this.tell({ live: this.shown() }); }
     if (c.inputTranscription) {
@@ -121,9 +126,12 @@ export class Listener {
       this.news++; this.guess = ""; if (text) this.parts.push(text);
       this.tell({ live: this.shown() });
       this.settled?.();
+      if (this.due) this.due--; else this.speaking = false;
       if (!this.ending) this.early();
     }
-    if (j.voiceActivity?.type === "ACTIVITY_END" || c.inputTranscription) this.after(this.parts.length ? this.pause : this.quiet);
+    if (j.voiceActivity?.type === "ACTIVITY_END") { this.speaking = false; if (!c.inputTranscription) this.due++; }
+    // The text of a sentence often comes when the next one has begun: then nobody is pausing.
+    if (j.voiceActivity?.type === "ACTIVITY_END" || c.inputTranscription) this.after(this.speaking || !this.parts.length ? this.quiet : this.pause < 60_000 && OPEN.test(this.live()) ? this.pause * 1.75 : this.pause);
   }
 
   private join(l: string[]) { return l.map((s) => s.trim()).filter(Boolean).join(this.gap); }
@@ -169,13 +177,13 @@ export class Listener {
   private async rest() {
     if (this.over || this.ending) return;
     const news = this.news;
-    const quiet = this.sound.slice(-15).map(loudness).sort((a, b) => a - b)[7] ?? 0; // how loud the pause was
+    const all = this.sound.slice(-100).map(loudness).sort((a, b) => a - b), quiet = all[all.length / 5 | 0] ?? 0; // how loud it is between words, even when somebody is speaking now
     let text: string | null = "";
     for (let n = 0; n < 3 && this.bytes; n++) {
       if (this.read > this.bytes * 4 + 1_920_000) { text = null; break; } // paid for often enough: the speaker is asked instead
       const upto = this.sound.length;
       // Live words come up to 0.4 s after they are spoken, so a sound in the meantime may be somebody going on.
-      [text] = await Promise.all([this.write(), n ? Bun.sleep(this.pause * .3) : null]);
+      [text] = await Promise.all([this.write(), Bun.sleep(this.lead)]);
       if (this.over || this.ending || news !== this.news) return; // going on has set the timer again
       if (!this.sound.slice(upto).some((b) => loudness(b) > Math.max(300, quiet * 2.5))) break;
     }

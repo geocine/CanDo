@@ -17,12 +17,14 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.ScrollView
 
-/** Speech to text. Android's on-device recogniser, so no sound leaves the phone, unless [far] is given and the reader agreed that Gemini listens. Main thread only. */
-class Ears(private val on: Activity, private val far: Far? = null) {
+/** Speech to text. Android's on-device recogniser, so no sound leaves the phone, unless [far] is given and the reader agreed that Gemini listens.
+ * [pause]: how long somebody may think before they count as done, in milliseconds. 0: Android decides, which is after a second or so. Main thread only. */
+class Ears(private val on: Activity, private val far: Far? = null, private val pause: () -> Long = { 0 }) {
     private var ear: SpeechRecognizer? = null
     private var turn = 0
     var listening = false; private set
     private var away = false // [far] is the one listening
+    private var finish: (() -> Unit)? = null // the phone listens; this ends it with what was heard
     private var soon: (() -> Unit)? = null // the phone is about to take over; this gives up instead
     /** Gemini will be the one listening. */
     val online get() = far?.usable == true
@@ -83,7 +85,7 @@ class Ears(private val on: Activity, private val far: Far? = null) {
         }
         if (online) {
             val id = ++turn; listening = true; away = true
-            far!!.listen(lang, if (lang == CHINESE) emptyList() else TRAVEL, { t, sure -> partial(t); if (sure && t.isNotEmpty()) settled(t) }, { level(it) }, ready) { o ->
+            far!!.listen(lang, if (lang == CHINESE) emptyList() else TRAVEL, pause(), { t, sure -> partial(t); if (sure && t.isNotEmpty()) settled(t) }, { level(it) }, ready) { o ->
                 if (id != turn) return@listen
                 listening = false; away = false
                 if (o.again) Lens.home.listens = false // until it is looked for again
@@ -96,41 +98,41 @@ class Ears(private val on: Activity, private val far: Far? = null) {
             }
             return
         }
-        val e = open() ?: run { done(emptyList(), "This phone cannot recognise speech offline. Type instead."); return }
+        if (open() == null) { done(emptyList(), "This phone cannot recognise speech offline. Type instead."); return }
         val id = ++turn
         listening = true
-        var heard = emptyList<String>()
-        fun end(why: String, whole: Boolean = false) {
-            listening = false
-            val t = TextLogic.choices(heard)
-            // Cut off before the end: the missing part could be the "not".
-            done(t, if (t.isEmpty()) why else if (whole) "" else CUT)
+        fun live() = id == turn && listening
+        lateinit var t: Hearing
+        fun start() {
+            val e = open() ?: return t.broke("Listening stopped. Press again.", false)
+            e.setRecognitionListener(object : RecognitionListener {
+                private fun keep(b: Bundle?) { b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.let(t::words) }
+                override fun onPartialResults(b: Bundle?) { if (live()) keep(b) }
+                override fun onResults(b: Bundle?) { if (live()) { keep(b); t.over(true) } }
+                override fun onError(error: Int) { if (!live()) return; when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> t.over(false)
+                    12, 13 -> t.broke(if (lang == CHINESE) "Chinese speech is not on this phone yet. Download it first." else "English speech is not on this phone yet.", false)
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> t.broke("Allow the microphone in Android settings.", false)
+                    else -> t.broke("Listening stopped (error $error). Press again.", true)
+                } }
+                override fun onReadyForSpeech(p: Bundle?) { if (live() && t.ready()) ready() }
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(v: Float) { if (live()) level((v / 10f).coerceIn(0f, 1f)) }
+                override fun onBufferReceived(b: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onEvent(t: Int, b: Bundle?) = Unit
+            })
+            e.startListening(intent(lang))
         }
-        e.setRecognitionListener(object : RecognitionListener {
-            // On the S22+ the last result is empty and the text is only in the partial ones, so keep the latest that says something.
-            private fun keep(b: Bundle?) { b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.let { heard = it } }
-            override fun onPartialResults(b: Bundle?) { if (id == turn && listening) { keep(b); heard.firstOrNull()?.let { partial(TextLogic.heard(it)) } } }
-            override fun onResults(b: Bundle?) { if (id == turn && listening) { keep(b); end(QUIET, true) } }
-            override fun onError(error: Int) { if (id != turn || !listening) return; when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> end(QUIET)
-                12, 13 -> end(if (lang == CHINESE) "Chinese speech is not on this phone yet. Download it first." else "English speech is not on this phone yet.")
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> end("Allow the microphone in Android settings.")
-                else -> { ear?.destroy(); ear = null; end("Listening stopped (error $error). Press again.") }
-            } }
-            override fun onReadyForSpeech(p: Bundle?) { if (id == turn && listening) ready() }
-            override fun onBeginningOfSpeech() = Unit
-            override fun onRmsChanged(v: Float) { if (id == turn && listening) level((v / 10f).coerceIn(0f, 1f)) }
-            override fun onBufferReceived(b: ByteArray?) = Unit
-            override fun onEndOfSpeech() = Unit
-            override fun onEvent(t: Int, b: Bundle?) = Unit
-        })
-        e.startListening(intent(lang))
+        t = Hearing(pause(), android.os.SystemClock::elapsedRealtime, { ms, f -> Lens.main.postDelayed({ if (live()) f() }, ms) }, ::start, { ear?.stopListening() }, { ear?.destroy(); ear = null }, partial) { l, why -> listening = false; finish = null; done(l, why) }
+        finish = t::finish
+        t.begin()
     }
 
     /** Finish now and use what was heard. */
-    fun stop() { val s = soon; soon = null; if (s != null) s() else if (listening) if (away) far?.stop() else ear?.stopListening() }
+    fun stop() { val s = soon; soon = null; if (s != null) s() else if (listening) if (away) far?.stop() else finish?.invoke() }
     /** Destroyed, not just cancelled: a recogniser that is still stopping refuses the next speaker as busy. */
-    fun cancel() { turn++; soon = null; if (listening) { listening = false; if (away) { away = false; far?.cancel() } else { ear?.destroy(); ear = null } } }
+    fun cancel() { turn++; soon = null; finish = null; if (listening) { listening = false; if (away) { away = false; far?.cancel() } else { ear?.destroy(); ear = null } } }
     fun close() { cancel(); ear?.destroy(); ear = null }
 
     companion object {
@@ -142,6 +144,61 @@ class Ears(private val on: Activity, private val far: Far? = null) {
         const val QUIET = "Nothing heard. Press and speak closer to the phone."
         const val CUT = "Cut off early. Is this right?"
         var english = "en-US"
+    }
+}
+
+/**
+ * One person speaking to Android's recogniser, which stops at the first short pause. So it is started again until no new word has come for [wait], and the parts are joined.
+ * With [wait] 0 the first stop is the end. [later] runs something after some milliseconds, unless this is over by then.
+ */
+class Hearing(private val wait: Long, private val now: () -> Long, private val later: (Long, () -> Unit) -> Unit, private val start: () -> Unit, private val stop: () -> Unit, private val drop: () -> Unit,
+    private val partial: (String) -> Unit, private val done: (List<String>, String) -> Unit) {
+    private var said = emptyList<String>() // before the last pause
+    private var heard = emptyList<String>() // since then
+    private var last = 0L // when a new word came
+    private var back = 0L // when it listened again
+    private var first = true; private var ending = false; private var cut = false; private var over = false; private var tries = 0
+
+    fun begin() { last = now(); start(); if (wait > 0) { watch(); later(120_000) { finish() } } }
+    private fun all() = TextLogic.joined(said, TextLogic.choices(heard))
+    private fun end(why: String, whole: Boolean) {
+        if (over) return
+        over = true
+        val t = all()
+        // Cut off before the end: the missing part could be the "not".
+        done(t, if (t.isEmpty()) why else if (whole && !cut) "" else Ears.CUT)
+    }
+    /** How much quiet is enough now. */
+    private fun enough() = all().firstOrNull().let { if (it == null) maxOf(wait, 10_000) else if (wait < 60_000 && TextLogic.unfinished(it)) wait * 7 / 4 else wait }
+    private fun watch() { (last + enough() - now()).let { left -> if (left > 0) later(minOf(left, 300)) { watch() } else finish() } }
+
+    /** The microphone is on. True the first time. */
+    fun ready(): Boolean { back = now(); tries = 0; return first.also { if (it) last = now(); first = false } }
+    fun words(l: List<String>) {
+        // On the S22+ the last result is empty and the text is only in the partial ones, so keep the latest that says something.
+        val t = l.filter { it.isNotBlank() }; if (over || t.isEmpty()) return
+        if (heard.isEmpty() && said.isNotEmpty() && now() - back < 400) cut = true // they went on before it was listening again
+        if (t[0] != heard.firstOrNull()) last = now()
+        heard = t
+        all().firstOrNull()?.let(partial)
+    }
+    /** The recogniser thinks they are done. */
+    fun over(whole: Boolean) {
+        if (wait == 0L) return end(Ears.QUIET, whole)
+        if (!whole && heard.isNotEmpty()) cut = true
+        said = all(); heard = emptyList()
+        if (ending || now() - last > enough() - 300) end(Ears.QUIET, true) else start()
+    }
+    /** It failed. [again]: another start may help, when this was not the first. */
+    fun broke(why: String, again: Boolean) {
+        if (again) drop()
+        if (again && !first && wait > 0 && heard.isEmpty() && !ending && tries++ < 3) later(150) { start() } else end(why, ending && heard.isEmpty())
+    }
+    /** Use what was heard. */
+    fun finish() {
+        if (ending) return
+        ending = true; stop()
+        later(3_000) { drop(); end(Ears.QUIET, heard.isEmpty()) } // it never answered
     }
 }
 

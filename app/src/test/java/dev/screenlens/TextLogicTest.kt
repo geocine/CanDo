@@ -234,6 +234,10 @@ class TextLogicTest {
     }
 
     @Test fun spokenNumbersAreCompared() {
+        for (s in listOf("I want to go to the", "I can eat it but...", "我想去，因为", "然后，", "Um", "嗯")) assertTrue(s, TextLogic.unfinished(s))
+        for (s in listOf("Where is the toilet?", "No.", "我要这个。", "你要别的吗？", "", "Canada", "一共15块")) assertFalse(s, TextLogic.unfinished(s))
+        assertEquals(listOf("可以，但是今天不行"), TextLogic.joined(listOf("可以"), listOf("但是今天不行"))); assertEquals(listOf("I want tea"), TextLogic.joined(listOf("I want"), listOf("tea")))
+        assertEquals(listOf("a"), TextLogic.joined(listOf("a"), emptyList())); assertEquals(listOf("a 15", "a 50"), TextLogic.joined(listOf("a"), listOf("15", "50")))
         assertEquals(2, TextLogic.choices(listOf("fifteen yuan", "fifty yuan")).size); assertEquals(2, TextLogic.choices(listOf("十五块", "五十块")).size)
         assertEquals(1, TextLogic.choices(listOf("fifteen yuan", "15 yuan")).size); assertEquals(1, TextLogic.choices(listOf("I want a restaurant", "I went to a restaurant")).size)
         for ((a, b) in listOf("twenty five" to "25", "three thirty" to "3 30", "two hundred and fifty" to "250", "一百二十八" to "128", "两千零五" to "2005", "三万五千" to "35000", "one more" to "one more", "一下" to "一下", "one thousand two hundred" to "1200", "eight one three" to "8 1 3")) assertEquals(b, TextLogic.spelled(a))

@@ -530,6 +530,14 @@ object TextLogic {
         return listOfNotNull(best, all.drop(1).firstOrNull { facts(it) != facts(best) })
     }
 
+    private val open = Regex("\\b(?:and|but|or|because|so|if|then|with|without|the|a|an|to|of|for|from|at|my|is|are|um+|uh+|er+)$|(?:然后|但是|可是|不过|因为|所以|如果|还有|或者|而且|就是|的话|嗯|呃|和|跟)$", RegexOption.IGNORE_CASE)
+    /** Somebody who stops here is thinking, not done. */
+    fun unfinished(s: String) = open.containsMatchIn(s.trimEnd { !it.isLetterOrDigit() })
+
+    /** What was said before a pause and after it. Each may have a second version to ask about. */
+    fun joined(before: List<String>, after: List<String>): List<String> = if (before.isEmpty()) after else if (after.isEmpty()) before else
+        before.flatMap { a -> after.map { b -> a + (if (hasHan(a) && hasHan(b)) "，" else " ") + b } }.take(4)
+
     // "No" is a greeting only with a comma: "no peanuts please" must stay whole.
     private val greeting = Regex("^(hello|hi|hey|excuse me|sorry|yes|no(?=,)|ok|okay|thank you|thanks)[, ]+(?=\\S+ \\S+)", RegexOption.IGNORE_CASE)
     private val asks = Regex("^(who|what|where|when|why|which|how|is|are|am|was|were|do|does|did|can|could|will|would|should|may|have|has)\\b", RegexOption.IGNORE_CASE)

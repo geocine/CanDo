@@ -28,7 +28,7 @@ class Far {
     class Outcome(val texts: List<String>, val doubt: Boolean, val wrong: String? = null, val again: Boolean = false)
 
     @SuppressLint("MissingPermission") // asked for in Ears
-    fun listen(lang: String, words: List<String>, live: (String, Boolean) -> Unit, level: (Float) -> Unit, ready: () -> Unit, done: (Outcome) -> Unit) {
+    fun listen(lang: String, words: List<String>, pause: Long, live: (String, Boolean) -> Unit, level: (Float) -> Unit, ready: () -> Unit, done: (Outcome) -> Unit) {
         val id = ++turn; ending = false
         var latest = ""
         fun here(f: () -> Unit) { Lens.main.post { if (id == turn) f() } }
@@ -49,7 +49,7 @@ class Far {
             override fun onClosing(w: WebSocket, code: Int, reason: String) { w.close(1000, null); lost("The connection was lost.") }
         })
         line = ws
-        ws.send(JSONObject().put("lang", lang).put("words", JSONArray(words)).toString()) // waits in line until the connection is there, and so does the sound
+        ws.send(JSONObject().put("lang", lang).put("words", JSONArray(words)).put("pause", pause).toString()) // waits in line until the connection is there, and so does the sound
         Thread { synchronized(MIC) { // whoever listened before has let go of it
             if (id != turn) return@Thread
             val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE * 2)

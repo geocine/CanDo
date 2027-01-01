@@ -34,7 +34,7 @@ private class Made(val other: String, val back: String?, val wrong: String)
 class TalkActivity : Activity() {
     private val ui by lazy { Ui(this) }
     private val speaker by lazy { Speaker(this) }
-    private val ears by lazy { Ears(this, Far()) }
+    private val ears by lazy { Ears(this, Far()) { Lens.store.pause } }
     private lateinit var rows: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var status: TextView
@@ -215,6 +215,14 @@ class TalkActivity : Activity() {
                 { if (Lens.store.aloud) "Each translation is said as soon as it is there." else "Nothing is said until you press the speaker." }) { Lens.store.aloud = it }, 16)
             put(switch("Show my English", { Lens.store.english },
                 { if (Lens.store.english) "Your messages show what you said and what the Chinese means." else "Your messages show only Chinese. The eye on a message changes this too." }) { Lens.store.english = it; redraw() }, 16)
+            put(text("Done speaking after", 16f, bold = true), 16)
+            val why = text("", 14f, Ui.MUTED); val picks = row(); val waits = listOf(2 to "2 s", 4 to "4 s", 7 to "7 s", 0 to "I tap")
+            fun mark() {
+                for ((i, w) in waits.withIndex()) (picks.getChildAt(i) as Button).let { val on = w.first == Lens.store.patience; paint(it, if (on) Ui.ACCENT else Ui.RAISED); it.isSelected = on }
+                why.text = if (Lens.store.patience == 0) "It listens until you tap the button again, or nobody has spoken for a minute." else "${Lens.store.patience} seconds of quiet, and a little longer when a sentence sounds unfinished. Tap the button to end sooner."
+            }
+            for ((s, name) in waits) picks.addView(button(name) { Lens.store.patience = s; mark() }.apply { contentDescription = if (s == 0) "Only when I tap" else "$s seconds"; setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { if (picks.childCount > 0) marginStart = dp(8) })
+            put(why, 2); put(picks, 10); mark()
             if (Lens.home.allowed) put(switch("Gemini listens", { Lens.store.hearing == Store.GEMINI },
                 { "Hears both of you better, even in a noisy street. Your voices go through your home PC to Google, for about 1 cent a minute. Without internet, this phone listens." }) { Lens.store.hearing = if (it) Store.GEMINI else Store.HERE; look() }, 16)
             if (wording) put(switch("Use AI", { Lens.store.talkAi },

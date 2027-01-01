@@ -41,6 +41,19 @@ test("more speech after a pause is written down again, with nothing twice", asyn
   expect(r.last.final).toBe("没有了。你要别的吗？");
   expect(r.said).toContainEqual({ live: "没有了。你要" });
 });
+test("the text of one sentence does not start the pause while the next is being said", async () => {
+  // Without that, it ended 150 ms after the first text, in the middle of the second sentence.
+  const stop = { voiceActivity: { type: "ACTIVITY_END" } }, wait = Array.from({ length: 4 }, () => [] as any[]);
+  const r = await run(zh, [[start], [stop], [start], [sure("可以。")], ...wait, [stop, sure("但是今天不行。")]], null, ["可以。", "可以。但是今天不行。"], { gap: 40 });
+  expect(r.last.final).toBe("可以。但是今天不行。");
+});
+test("an unfinished sentence gets more time, and the phone sets the pause", async () => {
+  const took = async (text: string) => { const t = Date.now(); await run(zh, [[start, sure(text)]], null, [text]); return Date.now() - t; };
+  const [done, open] = await Promise.all([took("可以。")]).then(async ([d]) => [d, await took("可以，但是……")]);
+  expect(open - done).toBeGreaterThan(60);
+  const l = new Listener(`ws://127.0.0.1:${up.port}`, "k", "m", async () => ({ text: "", tokens: 0 }), () => {}, () => {}, () => {}) as any;
+  l.take(JSON.stringify({ lang: zh, pause: 7000 })); expect([l.pause, l.quiet]).toEqual([7000, 10000]); l.stop();
+});
 test("words that nobody noticed live are in the end", async () => {
   expect((await run(zh, [[start, sure("可以。")], [], []], null, ["可以。", "可以。但是今天不行。"], { gap: 30 })).last.final).toBe("可以。但是今天不行。");
 });
