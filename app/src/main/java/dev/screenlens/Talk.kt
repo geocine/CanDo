@@ -199,7 +199,7 @@ class TalkActivity : Activity() {
         else if (editing && words.text.isNotBlank()) ui.tall(me, "Send", if (Lens.store.aloud) "Translate and say it" else "Translate", if (Lens.store.aloud) R.drawable.ic_sound else R.drawable.ic_talk)
         else if (kept.isNotEmpty() && !editing) ui.tall(me, "Continue", "Not sent yet", R.drawable.ic_edit)
         else ui.tall(me, "I speak", "English", R.drawable.ic_mic)
-        if (on && !mine) { them.text = "您说完请点这里"; them.contentDescription = null } else ui.tall(them, "请您说中文", "Chinese", R.drawable.ic_mic)
+        if (on && !mine) { them.text = "Listening…\nTap to finish"; them.contentDescription = null } else ui.tall(them, "请您说中文", "Chinese", R.drawable.ic_mic)
         ui.paint(auto, if (turns) Ui.ACCENT else Ui.RAISED)
     }
 
@@ -313,12 +313,12 @@ class TalkActivity : Activity() {
     private var intro = true // nothing has been said yet, so the greeting is there
     private fun begin() { if (intro) { intro = false; rows.removeAllViews() }; Lens.store.talked = true; clear.visibility = if (page.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
 
-    /** Before the first words: tells a stranger what this is and what to do. Touched, the phone says it. */
+    /** Before the first words: tells a stranger what this is. The traveller presses the buttons for both. Touched, the phone says it. */
     private fun greet() = with(ui) {
         intro = true
         rows.put(tile { quit(); val id = ++turn; speaker.say(HELLO, true) { if (turns && shown && intro && id == turn && !editing) listen(false) } }).apply {
             put(text(HELLO, 26f))
-            put(text("Hello! I don’t speak Chinese, so let’s talk with this translator. Before you speak, press the “请您说中文” button, then talk to the phone. Thank you!", 15f, Ui.MUTED), 10)
+            put(text("Hello! I don’t speak Chinese, so let’s talk through this translation app. Thank you!", 15f, Ui.MUTED), 10)
             put(row().apply { addView(badge(R.drawable.ic_sound, 40), LinearLayout.LayoutParams(dp(40), dp(40))); addView(text("Tap to say it", 16f, Ui.ACCENT, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) }) }, 14)
         }
     }
@@ -565,7 +565,7 @@ class TalkActivity : Activity() {
     }
 
     private companion object { const val LOOK = "Is this right?"
-        const val HELLO = "您好！我不会说中文，我们用这个翻译说话吧。您说话前点一下“请您说中文”按钮，对着手机说就行。谢谢！" }
+        const val HELLO = "您好！我不会说中文，我们用这个翻译软件交流吧。谢谢！" }
 }
 
 /** Ready-made sentences and emergency numbers. The Chinese is written out in advance, so nothing here depends on a translation. */
@@ -684,7 +684,7 @@ class Big : Activity() {
                 addView(icon(R.drawable.ic_copy, "Copy the Chinese") { Places.copy(this@Big, zh, "Chinese copied") }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
                 if (intent.getBooleanExtra("star", true)) addView(star { intent.getStringExtra("en").orEmpty() to zh }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
             }, 16)
-            page.put(button("请您点这里说中文") { startActivity(Intent(this@Big, TalkActivity::class.java).putExtra("answer", true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() }, 10)
+            page.put(button("请您说中文\nChinese") { startActivity(Intent(this@Big, TalkActivity::class.java).putExtra("answer", true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() }, 10)
             page.put(button("Close") { finish() }, 10)
             setContentView(page)
         }
