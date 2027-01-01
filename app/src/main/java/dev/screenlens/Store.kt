@@ -57,6 +57,8 @@ class Store(ctx: Context) {
     var wheel: List<Act> get() = WheelLogic.read(prefs.getString("wheel", "")!!); set(v) = prefs.edit().putString("wheel", WheelLogic.write(v)).apply()
     /** Talk says each translation by itself. Otherwise it waits for the speaker to be pressed. */
     var aloud: Boolean get() = prefs.getBoolean("aloud", false); set(v) = prefs.edit().putBoolean("aloud", v).apply()
+    /** In Talk, the reader's own messages show their English, not only the Chinese. */
+    var english: Boolean get() = prefs.getBoolean("english", false); set(v) = prefs.edit().putBoolean("english", v).apply()
     /** In Talk, the other person's turn starts by itself. */
     var turns: Boolean get() = prefs.getBoolean("turns", false); set(v) = prefs.edit().putBoolean("turns", v).apply()
     var trip: Boolean get() = prefs.getBoolean("trip", false); set(v) = prefs.edit().putBoolean("trip", v).apply()
