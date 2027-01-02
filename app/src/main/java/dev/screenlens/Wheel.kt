@@ -31,6 +31,7 @@ enum class Act(val id: String, val label: String, val what: String, val icon: In
     PHRASES("phrases", "Phrases", "Phrases", R.drawable.ic_people),
     HOTEL("hotel", "Hotel", "My hotel", R.drawable.ic_hotel),
     MONEY("money", "Money", "Money", R.drawable.ic_money),
+    ORDER("order", "Order", "Order card", R.drawable.ic_order),
     TRIP("trip", "Trip", "My trip", R.drawable.ic_trip),
     HELP("help", "Emergency", "Emergency", R.drawable.ic_help),
     SETTINGS("settings", "Settings", "Settings", R.drawable.ic_settings),

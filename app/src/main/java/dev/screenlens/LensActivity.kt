@@ -84,6 +84,7 @@ class LensActivity : Activity(), Frozen {
     override fun onStop() { super.onStop(); visible = false; if (Front.frozen === this) Front.frozen = null; Front.leave(); mic.stop() }
     override fun away() { finish(); still() }
     override fun toReply() { Chat.go = true; reply() }
+    override fun toCard() { order(shot ?: return) }
 
     override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(code, p, r)
@@ -129,7 +130,7 @@ class LensActivity : Activity(), Frozen {
         )
         val fresh = ui.button("New task") { Task.clear(); goal.setText(""); goal.hint = ASK; lastQuestion = null; talk(); out.text = "Ask something, or say what you want to do."; note.text = "Goal and conversation cleared" }
         askButtons += ask + improve + write + writeAnywhere
-        val chips = LinearLayout(this).apply { (listOf(showMe, phone, improve, copy, map) + ask + writeAnywhere + say + original + fresh).forEach { addView(it, LinearLayout.LayoutParams(if (it === copy || it === map) dp(56) else -2, dp(48)).apply { marginEnd = dp(8) }) } }
+        val chips = LinearLayout(this).apply { (listOf(showMe, phone, improve, copy, map) + ask + writeAnywhere + ui.button("Order card") { toCard() } + say + original + fresh).forEach { addView(it, LinearLayout.LayoutParams(if (it === copy || it === map) dp(56) else -2, dp(48)).apply { marginEnd = dp(8) }) } }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = ui.box(Ui.PANEL, 20, Ui.LINE)

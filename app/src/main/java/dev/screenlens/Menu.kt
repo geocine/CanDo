@@ -273,11 +273,12 @@ class OrderActivity : Activity() {
         }
     }
 
-    private companion object {
+    companion object {
+        const val TOTAL = "请问一共多少钱"
         val WISHES = listOf(
             "Not spicy" to "不要辣", "Less spicy" to "少放辣", "No cilantro" to "不要香菜", "No pork" to "我不吃猪肉",
             "Vegetarian" to "我吃素，不吃肉和海鲜", "Peanut allergy" to "我对花生过敏", "Seafood allergy" to "我对海鲜过敏",
-            "How much in total?" to "请问一共多少钱",
+            "How much in total?" to TOTAL,
         )
     }
 }

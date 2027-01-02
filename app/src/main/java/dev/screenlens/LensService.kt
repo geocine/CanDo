@@ -356,8 +356,8 @@ class LensService : AccessibilityService() {
 
     // ---- capture on demand ---------------------------------------------------------------------
 
-    /** [reply]: straight to an answer for the chat on the screen. */
-    private fun capture(attempt: Int = 0, reply: Boolean = false) {
+    /** [reply]: straight to an answer for the chat on the screen. [card]: onto the order card, unread. */
+    private fun capture(attempt: Int = 0, reply: Boolean = false, card: Boolean = false) {
         generation++ // live work must not hold this up
         clearOverlay()
         bubble?.visibility = View.INVISIBLE; caption?.show(false)
@@ -365,11 +365,12 @@ class LensService : AccessibilityService() {
         main.postDelayed({
             takeScreenshot(Display.DEFAULT_DISPLAY, Lens.grab, callback { b, error ->
                 if (b == null && error == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && attempt < 3) {
-                    main.postDelayed({ capture(attempt + 1, reply) }, 350)
+                    main.postDelayed({ capture(attempt + 1, reply, card) }, 350)
                     return@callback
                 }
                 showBubble()
                 if (b == null) { toast("Could not read this screen (error $error)"); return@callback }
+                if (card) { Tray.open(this); if (!Tray.add(b)) toast("A card holds ${CardLogic.MOST} pictures"); startActivity(Intent(this, CardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return@callback }
                 val app = front() ?: current; val alone = alone()
                 Lens.work.execute {
                     val nodes = runCatching { nodes() }.getOrDefault(emptyList())
@@ -549,6 +550,7 @@ class LensService : AccessibilityService() {
             Act.PHRASES -> go(PhrasesActivity::class.java, "phrases")
             Act.HOTEL -> go(PhrasesActivity::class.java, "hotel")
             Act.MONEY -> go(MoneyActivity::class.java)
+            Act.ORDER -> Front.frozen?.toCard() ?: if (Front.showing) go(CardActivity::class.java) else capture(card = true)
             Act.TRIP -> go(TripActivity::class.java)
             Act.HELP -> go(PhrasesActivity::class.java)
             Act.SETTINGS -> go(SettingsActivity::class.java)

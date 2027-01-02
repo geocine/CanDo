@@ -81,6 +81,7 @@ class PhraseActivity : Activity() {
     private lateinit var translate: Button
     private lateinit var save: Button
     private var old: String? = null
+    private val card get() = intent.getBooleanExtra("card", false) // for the order card, not to be kept
     private var made = "" to "" // the English and Chinese that belong together
     private var run = 0
     private var filling = false
@@ -94,7 +95,7 @@ class PhraseActivity : Activity() {
         old = intent.getStringExtra("zh")
         with(ui) {
             val page = column().apply { setPadding(dp(16), dp(16), dp(16), dp(32)) }
-            page.put(head(if (old == null) "New phrase" else "Change phrase"))
+            page.put(head(if (card) "Your own words" else if (old == null) "New phrase" else "Change phrase"))
             fun box(tip: String, size: Float, name: String) = style(EditText(this@PhraseActivity)).apply {
                 hint = tip; contentDescription = name; textSize = size * Lens.store.textScale; isSingleLine = false; minLines = 2; maxLines = 6; gravity = Gravity.TOP; setPadding(dp(16), dp(12), dp(16), dp(12))
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -111,7 +112,7 @@ class PhraseActivity : Activity() {
             zh = page.put(box("Press Translate, or paste it here", 22f, "Chinese"), 6)
             warn = page.put(text("", 15f, Ui.WARN, true), 10)
             means = page.put(text("", 15f, Ui.MUTED), 6)
-            translate = button("Translate") { translate() }; save = button("Save") { keep() }
+            translate = button("Translate") { translate() }; save = button(if (card) "Add to card" else "Save") { keep() }
             for (b in listOf(translate, save)) { b.minHeight = dp(56); b.minimumHeight = dp(56) }
             page.put(two(translate, save), 16)
             note = page.put(text("", 14f, Ui.MUTED).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, 10)
@@ -192,6 +193,7 @@ class PhraseActivity : Activity() {
 
     private fun keep() {
         if (english.isEmpty() || chinese.isEmpty()) return
+        if (card) { setResult(RESULT_OK, android.content.Intent().putExtra("en", english).putExtra("zh", chinese)); finish(); return }
         Lens.bank.save(english, chinese, old)
         Toast.makeText(this, "Saved to My phrases", Toast.LENGTH_SHORT).show(); finish()
     }

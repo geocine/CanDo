@@ -90,6 +90,8 @@ class Store(ctx: Context) {
     var bank: String get() = prefs.getString("bank", "")!!; set(v) = prefs.edit().putString("bank", v).apply()
     var stay: String get() = secret("stay"); set(v) = putSecret("stay", v)
     /** Chinese sentences ticked on the order card. */
+    /** What the order card says; see [CardLogic.SAYS]. */
+    var says: Set<String> get() = prefs.getStringSet("says", CardLogic.FIRST)!!.toSet(); set(v) = prefs.edit().putStringSet("says", v).apply()
     var wishes: Set<String> get() = prefs.getStringSet("wish", emptySet())!!.toSet(); set(v) = prefs.edit().putStringSet("wish", v).apply()
 
     val tokensToday: Int get() = if (prefs.getString("day", "") == today()) prefs.getInt("tok", 0) else 0

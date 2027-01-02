@@ -33,6 +33,7 @@ class CameraActivity : ComponentActivity() {
     private var light = false
     private var near = true
     private var busy = false
+    private val card get() = intent.getBooleanExtra("card", false) // for the order card, not to be read
 
     private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) camera.bindToLifecycle(this) else hint.text = "Camera access is off. You can still pick a photo."
@@ -49,7 +50,7 @@ class CameraActivity : ComponentActivity() {
         }
         val preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; controller = camera; contentDescription = "Camera view. Pinch to zoom, tap to focus." }
         hint = ui.text("Hold steady. Tilt to avoid shine on plastic menus.", 15f).apply { gravity = Gravity.CENTER; setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12)) }
-        shutter = ui.button("Translate", Ui.ACCENT) { shoot() }.apply { textSize = 18f }
+        shutter = ui.button(if (card) "Add to card" else "Translate", Ui.ACCENT) { shoot() }.apply { textSize = 18f }
         lateinit var lamp: Button; lateinit var zoom: Button
         lamp = ui.icon(R.drawable.ic_light, "Light") { light = !light; camera.enableTorch(light); ui.paint(lamp, if (light) Ui.ACCENT else Ui.RAISED) }
         zoom = ui.button("3×") { near = !near; camera.setZoomRatio(if (near) 1f else 3f); zoom.text = if (near) "3×" else "1×" }.apply { contentDescription = "Zoom for wall menus" }
@@ -78,7 +79,7 @@ class CameraActivity : ComponentActivity() {
         return true
     }
 
-    private fun wait(on: Boolean) { busy = on; shutter.isEnabled = !on; shutter.text = if (on) "One moment…" else "Translate" }
+    private fun wait(on: Boolean) { busy = on; shutter.isEnabled = !on; shutter.text = if (on) "One moment…" else if (card) "Add to card" else "Translate" }
     private fun failed(why: String) { wait(false); Toast.makeText(this, why, Toast.LENGTH_LONG).show() }
 
     private fun shoot() {
@@ -102,6 +103,7 @@ class CameraActivity : ComponentActivity() {
 
     private fun open(b: Bitmap, picked: Boolean = false) {
         if (isDestroyed) return
+        if (card) { Tray.open(this); Tray.add(b); finish(); return }
         Lens.pending = Shot(b, "", emptyList(), photo = true, picked = picked)
         startActivity(Intent(this, LensActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()

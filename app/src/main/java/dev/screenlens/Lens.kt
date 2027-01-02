@@ -68,6 +68,8 @@ interface Frozen {
     fun away()
     /** The same picture, as a chat to answer. */
     fun toReply()
+    /** The same picture, as it was without our English, on an order card. */
+    fun toCard()
 }
 
 /** Our own full-screen pages. The bubble stays on them, to go from one to the next; only a card held up to somebody is [bare]. */

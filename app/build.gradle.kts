@@ -10,8 +10,8 @@ android {
         applicationId = "dev.screenlens"
         minSdk = 30
         targetSdk = 35
-        versionCode = 33
-        versionName = "1.25"
+        versionCode = 34
+        versionName = "1.26"
     }
     // x86_64 is only for the emulator; drop it with -Pphone for a smaller APK.
     defaultConfig.ndk.abiFilters += if (project.hasProperty("phone")) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")

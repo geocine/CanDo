@@ -31,6 +31,13 @@ object Chat {
 /** From one view of the screen to the other, or back to the app, without anything sliding. */
 @Suppress("DEPRECATION") fun Activity.still() = overridePendingTransition(0, 0)
 
+/** What is on the screen goes on the order card, in the place of this page. */
+fun Activity.order(s: Shot) {
+    Tray.open(this)
+    if (!Tray.add(s.bitmap)) android.widget.Toast.makeText(this, "A card holds ${CardLogic.MOST} pictures", android.widget.Toast.LENGTH_SHORT).show()
+    startActivity(android.content.Intent(this, CardActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); finish(); still()
+}
+
 /** The chat with English on it, and answers in Chinese to paste. Nothing is typed or sent in the chat app. */
 class ReplyActivity : Activity(), Frozen {
     private val ui by lazy { Ui(this) }
@@ -178,6 +185,7 @@ class ReplyActivity : Activity(), Frozen {
     override fun onStart() { super.onStart(); Front.frozen = this; Front.enter() }
     override fun onStop() { super.onStop(); if (Front.frozen === this) Front.frozen = null; Front.leave(); mic.stop(); speaker.hush() }
     override fun away() { finish(); still() }
+    override fun toCard() { order(shot ?: return) }
     override fun toReply() { if (suggest.isEnabled) write("") }
 
     /** The same picture with everything on it in English, in the place of this page. */

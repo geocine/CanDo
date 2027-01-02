@@ -49,17 +49,13 @@ class MainActivity : Activity() {
         }
         fun two(a: View, b: View) = page.put(ui.two(a, b), 12)
         two(square(R.drawable.ic_camera, "Camera", "Menus and signs") { go(CameraActivity::class.java) },
-            square(R.drawable.ic_mic, "Record", "Guides, videos") { go(RecordActivity::class.java) }.also { record = it.getChildAt(2) as TextView })
+            square(R.drawable.ic_order, "Order card", "Staff order it for you") { go(CardActivity::class.java) })
         two(square(R.drawable.ic_text, "Text", "Type, paste, screenshots") { go(PasteActivity::class.java) },
             square(R.drawable.ic_trip, "My trip", "Ask about what you saw") { go(TripActivity::class.java) })
         two(square(R.drawable.ic_people, "Phrases", "Ready to show and say") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "phrases")) },
             square(R.drawable.ic_hotel, "My hotel", "Show it to a driver") { startActivity(Intent(this@MainActivity, PhrasesActivity::class.java).putExtra("part", "hotel")) })
-        page.put(tile { go(MoneyActivity::class.java) }, 12).apply {
-            put(row()).apply {
-                addView(badge(R.drawable.ic_money, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
-                addView(column().apply { put(text("Money", 18f, bold = true)); money = put(text("", 14f, Ui.MUTED), 2) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
-            }
-        }
+        two(square(R.drawable.ic_mic, "Record", "Guides, videos") { go(RecordActivity::class.java) }.also { record = it.getChildAt(2) as TextView },
+            square(R.drawable.ic_money, "Money", "") { go(MoneyActivity::class.java) }.also { money = it.getChildAt(2) as TextView })
         page.put(tile { go(SettingsActivity::class.java) }, 12).apply {
             bubble = put(text("", 17f, bold = true)); bubbleHow = put(text("", 15f, Ui.MUTED), 4)
         }

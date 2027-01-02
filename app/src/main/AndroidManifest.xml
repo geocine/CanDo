@@ -54,6 +54,16 @@
         <activity android:name=".PracticeActivity" />
         <activity android:name=".ListActivity" />
         <activity android:name=".OrderActivity" />
+        <activity android:name=".CardActivity" android:taskAffinity="dev.screenlens.card" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
+            <intent-filter android:label="Order card with CanDo">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".PicActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
+        <activity android:name=".CardShow" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
         <activity android:name=".TalkActivity" android:taskAffinity="dev.screenlens.talk" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity android:name=".PhrasesActivity" android:taskAffinity="dev.screenlens.phrases" android:exported="true" android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity android:name=".PasteActivity" android:taskAffinity="dev.screenlens.paste" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" android:windowSoftInputMode="stateHidden|adjustResize">
